@@ -1,0 +1,61 @@
+name: CI
+on:
+  push: { branches: [main, master] }
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  ui-tests:            # интерфейс в Chromium с подставным бэкендом
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install playwright && python -m playwright install --with-deps chromium
+      - run: python tests/ui_test.py
+
+  build-macos:         # сборка на настоящем macOS (WKWebView), самотест, упаковка .app
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Сборка (arm64 + x86_64)
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          cmake --build build -j4
+      - name: Самотест (поиск игр на фейковой домашней папке)
+        run: sh tests/selftest.sh build/WineDeck
+      - name: Упаковка WineDeck.app
+        run: sh package.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: WineDeck-macOS, path: WineDeck.zip }
+
+  wine-smoke:          # установка настоящего Wine и создание префикса; может падать, это не блокирует остальное
+    needs: build-macos
+    runs-on: macos-latest
+    continue-on-error: true
+    env:
+      WINE_VER: "11.0_1"
+      WINE_SHA256: "b50dc50ec7f41d58b115a6b685d4d1315ba3c797bd3aa0f49213f2703cb82388"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: WineDeck-macOS }
+      - name: Установка Wine Stable (сборка Gcenx; Homebrew-касты wine отключены с 2026-09-01)
+        run: |
+          softwareupdate --install-rosetta --agree-to-license || true
+          curl -fL -o wine.tar.xz "https://github.com/Gcenx/macOS_Wine_builds/releases/download/${WINE_VER}/wine-stable-${WINE_VER}-osx64.tar.xz"
+          echo "${WINE_SHA256}  wine.tar.xz" | shasum -a 256 -c -
+          tar -xJf wine.tar.xz
+          sudo mv "Wine Stable.app" /Applications/
+          sudo xattr -dr com.apple.quarantine "/Applications/Wine Stable.app"
+          "/Applications/Wine Stable.app/Contents/Resources/wine/bin/wine" --version
+      - name: WineDeck видит Wine
+        run: |
+          ditto -x -k WineDeck.zip .
+          EXPECT_WINE="/Applications/Wine Stable.app" sh tests/selftest.sh WineDeck.app/Contents/MacOS/WineDeck
+      - name: Создание префикса (wineboot)
+        run: |
+          export WINEPREFIX="$HOME/WineDeck/prefix" WINEDEBUG=-all
+          mkdir -p "$HOME/WineDeck"
+          timeout 600 "/Applications/Wine Stable.app/Contents/Resources/wine/bin/wine" wineboot -u
+          test -f "$WINEPREFIX/system.reg" && echo "PASS префикс создан"
