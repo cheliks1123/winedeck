@@ -51,6 +51,12 @@ img[data-k]{opacity:0;transition:opacity .45s}.sr u{position:relative;overflow:h
 @media(min-width:721px){body.has #lib{display:none!important}#bk{display:none}}
 @media(max-width:720px){aside{display:none!important}body.sb main{left:0}.top{padding-left:16px;padding-right:16px}section{padding:0 16px 130px}.hero{height:220px;padding:22px}.hero h1{font-size:28px}.acts{flex-wrap:wrap;margin:22px 0}.tools{grid-template-columns:repeat(auto-fill,minmax(105px,1fr))}}
 .play{display:flex;align-items:center;justify-content:center;gap:10px;width:auto;padding:0 32px;font-family:inherit;font-size:16px;font-weight:600}.play svg{width:20px;height:20px}
+.wn{max-width:560px}.wh{display:flex;align-items:center;gap:12px;margin:6px 0 20px;color:#fff;font-size:16px;font-weight:600}.wh svg{width:28px;height:28px;color:var(--ac)}
+.wg{color:var(--dim);font-size:11px;margin:24px 0 8px;letter-spacing:.08em}
+.wr{display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:16px;background:#ffffff08;margin-bottom:8px}.wr>span:first-child{flex:1}.wr small{color:var(--dim)}.wr .on{color:var(--ac);display:grid;place-items:center;width:38px}
+.ib.sm{width:38px;height:38px;border-radius:12px}.ib.sm svg{width:18px;height:18px}.ib[disabled]{opacity:.35;pointer-events:none}
+.pg{margin:14px 0}.pg .t{display:flex;justify-content:space-between;margin-bottom:8px}.pbar{height:6px;border-radius:3px;background:#ffffff14;overflow:hidden}.pbar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--ac),var(--ac2));transition:width .4s}
+.err{color:#e58a8a;margin:10px 0}
 </style></head><body>
 <div class="rail"><svg class="logo" viewBox="0 0 32 32"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e58aa5"/><stop offset="1" stop-color="#8f3a58"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#lg)"/><path d="M9 7h14c0 6.500-2.500 10-7 10.500C11.500 17 9 13.500 9 7z" fill="#fff"/><path d="M16 17.500V24M11.500 24h9" stroke="#fff" stroke-width="2.200" stroke-linecap="round"/></svg>
 <button class="rb on" data-v="lib" title="Библиотека" data-i="grid"></button><button class="rb" data-v="tools" title="Инструменты" data-i="wrench"></button><button class="rb" data-v="log" title="Журнал" data-i="term"></button><div class="sp"></div><button class="rb" id="st" data-i="info"></button></div>
@@ -60,6 +66,7 @@ img[data-k]{opacity:0;transition:opacity .45s}.sr u{position:relative;overflow:h
 <section id="lib" class="on"><div class="grid" id="games"></div></section>
 <section id="game"></section>
 <section id="tools"><div class="tools" id="tl"></div></section>
+<section id="wine"><div id="wn"></div></section>
 <section id="log"><pre id="pre"></pre></section>
 </main>
 <script>
@@ -79,6 +86,8 @@ bolt:'<path d="M13 3L5 13h6l-1 8 8-10h-6z"/>',
 font:'<path d="M5 19L12 5l7 14M8 14h8"/>',
 sliders:'<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
 trash:'<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12h10l1-12M9 7V4h6v3"/>',
+wine:'<path d="M8 3h8c0 5-1.500 8-4 8.500C9.500 11 8 8 8 3z"/><path d="M12 11.500V20M8.500 20h7"/>',
+check:'<path d="M5 12l5 5L20 7"/>',
 stop:'<rect x="6" y="6" width="12" height="12" rx="2"/>',
 folder:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
 cpu:'<rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/>',
@@ -91,15 +100,15 @@ const fl=()=>$$('.ib.on[data-f]').map(x=>x.dataset.f).join(',');
 const call=(a,arg='')=>window.api(`${a}|${arg}|${fl()}`);
 const hue=id=>id*47%360,grad=h=>`linear-gradient(145deg,hsl(${h} 40% 30%),hsl(${h+40} 45% 14%))`;
 let games=[],cur=null,on={msync:1};
-function view(v,t){$$('section').forEach(s=>s.classList.toggle('on',s.id===v));$$('.rb[data-v]').forEach(b=>b.classList.toggle('on',b.dataset.v===(v==='game'?'lib':v)));
+function view(v,t){if(v==='wine')setTimeout(loadWine,0);$$('section').forEach(s=>s.classList.toggle('on',s.id===v));$$('.rb[data-v]').forEach(b=>b.classList.toggle('on',b.dataset.v===(v==='game'?'lib':v)));
  document.body.classList.toggle('sb',v==='lib'||v==='game');
  $('#top').innerHTML=v==='lib'?`<button class="ib" id="sc" title="Найти игры" style="width:40px;height:40px">${ic('loop')}</button>`:v==='game'?`<button class="ib" id="bk" style="width:36px;height:36px">${ic('back')}</button><button class="ib" id="sc" title="Найти игры" style="width:40px;height:40px;margin-left:auto">${ic('loop')}</button>`:'';
  if($('#sc'))$('#sc').onclick=()=>refresh(true);if($('#bk'))$('#bk').onclick=()=>view('lib');}
 const wide=()=>innerWidth>720;
 function goLib(){if(wide()&&games.length){cur=games.find(g=>cur&&g.id===cur.id)||[...games].sort((a,b)=>a.name.localeCompare(b.name))[0];showGame()}else view('lib')}
 $$('.rb[data-v]').forEach(b=>b.onclick=()=>b.dataset.v==='lib'?goLib():view(b.dataset.v));
-async function act(a,g){const r=await call(a,g||'');if(a==='clearcache'){for(const k in IMG)delete IMG[k];for(const k in MISS)delete MISS[k]}if(r&&r.error)alert(r.error);else if(!['openlog','kill','clearcache'].includes(a))view('log')}
-const T=[['init','box','Окружение'],['steam_install','dl','Установить Steam'],['steam_run','power','Steam'],['tricks:dx','cube','DirectX'],['tricks:vc','pack','VC++'],['tricks:dxvk','bolt','DXVK'],['tricks:fonts','font','Шрифты'],['cfg','sliders','winecfg'],['kill','stop','Стоп'],['openlog','folder','Папка'],['clearcache','trash','Кэш']];
+async function act(a,g){if(a==='wineview'){view('wine');return}const r=await call(a,g||'');if(a==='clearcache'){for(const k in IMG)delete IMG[k];for(const k in MISS)delete MISS[k]}if(r&&r.error)alert(r.error);else if(!['openlog','kill','clearcache'].includes(a))view('log')}
+const T=[['init','box','Окружение'],['steam_install','dl','Установить Steam'],['steam_run','power','Steam'],['tricks:dx','cube','DirectX'],['tricks:vc','pack','VC++'],['tricks:dxvk','bolt','DXVK'],['tricks:fonts','font','Шрифты'],['cfg','sliders','winecfg'],['kill','stop','Стоп'],['openlog','folder','Папка'],['clearcache','trash','Кэш'],['wineview','wine','Wine']];
 $('#tl').innerHTML=T.map(t=>`<div class="tool" data-a="${t[0]}" title="${t[2]}">${ic(t[1])}<span>${t[2]}</span></div>`).join('');
 $$('.tool').forEach(t=>t.onclick=()=>{const [a,g]=t.dataset.a.split(':');act(a,g)});
 function drawLib(){const q=($('#sq').value||'').toLowerCase(),l=games.filter(g=>g.name.toLowerCase().includes(q)).sort((a,b)=>a.name.localeCompare(b.name));
@@ -130,5 +139,29 @@ function initImgs(){$$('img[data-k]:not([data-d])').forEach(async im=>{im.datase
  if(d===undefined&&!(MISS[key]&&Date.now()-MISS[key]<10000)){try{const r=await(PEND[key]||(PEND[key]=call('img',key)));setTimeout(()=>delete PEND[key],0);if(typeof r==='string'&&r.startsWith('data:'))d=IMG[key]=r;else MISS[key]=Date.now()}catch(e){MISS[key]=Date.now()}}
  if(d){im.dataset.c=1;im.src=d}else im.src=CDN+id+'/'+u[0]})}
 new MutationObserver(initImgs).observe(document.body,{childList:true,subtree:true});
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const BUSY=['downloading','verifying','extracting'],SN={downloading:'Скачиваю',verifying:'Проверяю',extracting:'Распаковываю'},KN={staging:'Staging',devel:'Devel',stable:'Stable'};
+let W={list:[],inst:{items:[],selected:''},st:{}};
+async function loadWine(){const [l,i,s]=await Promise.all([call('wine_list'),call('wine_installed'),call('wine_status')]);
+ const was=BUSY.includes(W.st.state);W.list=Array.isArray(l)?l:[];W.inst=i&&i.items?i:{items:[],selected:''};W.st=s||{};drawWine();
+ if(was&&!BUSY.includes(W.st.state)){refresh(true);setTimeout(loadWine,200)}}
+function drawWine(){const st=W.st,busy=BUSY.includes(st.state),have=new Set(W.inst.items.map(x=>x.id)),cur=(st.wine||'').match(/\/([^\/]+)\.app\//);
+ const pct=st.state==='downloading'&&st.total?Math.min(100,Math.floor(st.got*100/st.total)):100;
+ let h=`<div class="wn"><div class="wh">${ic('wine')}<div>${cur?esc(cur[1]):'Wine не найден'}</div></div>`;
+ if(st.rosetta===false)h+=`<div class="wr"><span>Нужен Rosetta 2</span><button class="ib sm" data-ro title="Установить Rosetta">${ic('dl')}</button></div>`;
+ if(busy)h+=`<div class="pg"><div class="t"><span>${SN[st.state]}</span><span>${pct}%</span></div><div class="pbar"><i style="width:${pct}%"></i></div></div>`;
+ else if(st.state==='error')h+=`<div class="err">${esc(st.msg||'Ошибка')}</div>`;
+ if(W.inst.items.length)h+='<div class="wg">УСТАНОВЛЕНО</div>'+W.inst.items.map(x=>`<div class="wr"><span>${esc(x.label)}</span>${x.id===W.inst.selected?`<span class="on">${ic('check')}</span>`:`<button class="ib sm" data-u="${esc(x.id)}" title="Выбрать">${ic('check')}</button>`}<button class="ib sm" data-r="${esc(x.id)}" title="Удалить">${ic('trash')}</button></div>`).join('');
+ h+='<div class="wg">ДОСТУПНО</div>';
+ const av=W.list.filter(x=>!have.has(x.id));
+ h+=W.list.length?av.map(x=>`<div class="wr"><span>${KN[x.kind]||esc(x.kind)} ${esc(x.ver)}</span><small>${x.mb} МБ</small><button class="ib sm" data-i="${x.i}" title="Установить"${busy?' disabled':''}>${ic('dl')}</button></div>`).join(''):'<div class="wr"><span>Ищу версии…</span></div>';
+ $('#wn').innerHTML=h+'</div>';
+ $$('#wn [data-i]').forEach(b=>b.onclick=async()=>{const r=await call('wine_install',b.dataset.i);if(r&&r.error)alert(r.error);loadWine()});
+ $$('#wn [data-u]').forEach(b=>b.onclick=async()=>{await call('wine_use',b.dataset.u);loadWine();refresh(true)});
+ $$('#wn [data-r]').forEach(b=>b.onclick=async()=>{await call('wine_remove',b.dataset.r);loadWine();refresh(true)});
+ const ro=$('#wn [data-ro]');if(ro)ro.onclick=()=>act('rosetta_install')}
+setInterval(()=>{if($('#wine').classList.contains('on')&&(BUSY.includes(W.st.state)||!W.list.length))loadWine()},900);
+$('#st').onclick=()=>view('wine');
 $('#sq').oninput=drawLib;$('#sq').insertAdjacentHTML('beforebegin',ic('search'));view('lib');refresh();$$('.rb[data-v=lib],.rb[data-v=tools],.rb[data-v=log]').forEach(b=>b.addEventListener('click',()=>document.documentElement.style.setProperty('--h',340)));
+if(window.__startView&&['lib','tools','log','wine'].includes(window.__startView))setTimeout(()=>view(window.__startView),900);
 </script></body></html>

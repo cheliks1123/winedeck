@@ -3,11 +3,17 @@ import pathlib, sys
 from playwright.sync_api import sync_playwright
 
 UI = "file://" + str(pathlib.Path(__file__).resolve().parent.parent / "ui.html")
-MOCK = """window.__calls=[];const G=[["Portal 2",620,12],["Counter-Strike 2",730,33],["ELDEN RING",1245620,50]];
+MOCK = """window.__calls=[];let ws={state:'idle',got:0,total:100},inst=[];const G=[["Portal 2",620,12],["Counter-Strike 2",730,33],["ELDEN RING",1245620,50]];
 window.api=async s=>{window.__calls.push(s);const a=s.split('|')[0];
 if(a==='status')return{wine:"/x/wine",prefix:true,steam:true,winetricks:true};
 if(a==='library')return G.map(g=>({name:g[0],id:g[1],size:g[2]*1073741824,src:"wine"}));
 if(a==='img')return s.includes('620_icon')?"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7":"";
+if(a==='wine_list')return[{i:0,kind:'staging',ver:'11.99',id:'11_99_staging',mb:250},{i:1,kind:'devel',ver:'11.98',id:'11_98_devel',mb:249}];
+if(a==='wine_installed')return{items:inst,selected:inst.length?inst[0].id:''};
+if(a==='wine_status'){if(ws.state==='downloading'){ws.got+=50;if(ws.got>=ws.total){ws.state='done';inst=[{id:'11_99_staging',label:'Staging 11.99'}]}}return{state:ws.state,msg:'',got:ws.got,total:ws.total,wine:'/x/Wine Staging.app/Contents/Resources/wine/bin/wine',rosetta:true}}
+if(a==='wine_install'){ws={state:'downloading',got:0,total:100};return'ok'}
+if(a==='wine_remove'){inst=[];return'ok'}
+if(a==='wine_use')return'ok';
 if(a==='log')return"";return"ok"}"""
 fails = []
 
@@ -52,6 +58,25 @@ with sync_playwright() as p:
     c = calls(pg)
     check("плитка «Окружение» шлёт init", any(x.startswith("init|") for x in c))
     check("плитка DirectX шлёт tricks|dx", any(x.startswith("tricks|dx|") for x in c))
+
+    pg, errs = open_page(); pg.wait_for_selector(".hero h1"); pg.click("#st")
+    pg.wait_for_selector("#wn [data-i]")
+    check("кнопка статуса открывает раздел Wine", pg.is_visible("#wine"))
+    check("в разделе Wine видны 2 доступные версии", pg.locator("#wn [data-i]").count() == 2)
+    check("текущий Wine показан по имени .app", "Wine Staging" in pg.inner_text(".wh"))
+    pg.click("#wn [data-i='0']"); pg.wait_for_selector("#wn .pbar")
+    check("после нажатия показывается прогресс", pg.is_visible("#wn .pbar"))
+    pg.wait_for_selector("#wn [data-r='11_99_staging']", timeout=8000)
+    check("версия появилась в списке установленных", pg.locator("#wn [data-r='11_99_staging']").count() == 1)
+    check("установленная версия не предлагается повторно", pg.locator("#wn [data-i='0']").count() == 0)
+    pg.click("#wn [data-r='11_99_staging']"); pg.wait_for_timeout(300)
+    c = calls(pg)
+    check("установка шлёт wine_install|0", any(x.startswith("wine_install|0|") for x in c))
+    check("удаление шлёт wine_remove", any(x.startswith("wine_remove|11_99_staging|") for x in c))
+    check("нет JS-ошибок (Wine)", not errs)
+
+    pg, errs = open_page(); pg.click(".rb[data-v=tools]"); pg.click(".tool[data-a=wineview]")
+    check("плитка Wine в инструментах открывает раздел", pg.is_visible("#wine"))
 
     pg, errs = open_page(390, 780, "#games .sr")
     check("на телефоне сайдбар скрыт", not pg.is_visible("aside"))

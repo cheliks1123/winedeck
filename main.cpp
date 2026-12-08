@@ -1,5 +1,12 @@
 #include "webview/webview.h"
+#include <algorithm>
+#include <array>
+#include <cerrno>
+#include <chrono>
+#include <csignal>
 #include <cstdlib>
+#include <ctime>
+#include <sys/types.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -10,9 +17,12 @@
 #include <sstream>
 namespace fs = std::filesystem;
 
-static std::string HOME = getenv("HOME") ? getenv("HOME") : "";
+static std::string HOME = getenv("WINEDECK_HOME") ? getenv("WINEDECK_HOME") : (getenv("HOME") ? getenv("HOME") : "");
 static const std::string ROOT = HOME + "/WineDeck", PFX = ROOT + "/prefix", LOG = ROOT + "/log.txt";
 static const std::string STEAMDIR = PFX + "/drive_c/Program Files (x86)/Steam";
+static const std::string WINEDIR = ROOT + "/wine";  // Wine, установленный из WineDeck
+static const std::string WINE_API = getenv("WINEDECK_WINE_API") ? getenv("WINEDECK_WINE_API") : "https://api.github.com/repos/Gcenx/macOS_Wine_builds/releases?per_page=6";
+static const std::string WINE_URL_PREFIX = getenv("WINEDECK_WINE_URL_PREFIX") ? getenv("WINEDECK_WINE_URL_PREFIX") : "https://github.com/Gcenx/macOS_Wine_builds/releases/download/";
 
 static std::string esc(const std::string& s) {
   std::string o;
@@ -36,10 +46,51 @@ static std::string b64(const std::string& in) {
 }
 static std::string str(const std::string& s) { return "\"" + esc(s) + "\""; }
 
+static std::string readFile(const std::string& p) {  // первая строка файла
+  std::ifstream f(p); std::string s; std::getline(f, s); return s;
+}
+static std::string wineBinIn(const fs::path& dir) {  // Wine*.app внутри папки -> путь к бинарнику wine
+  std::error_code ec;
+  fs::directory_iterator it(dir, ec), end;
+  for (; !ec && it != end; it.increment(ec)) {
+    auto n = it->path().filename().string();
+    if (n.size() > 4 && n.compare(n.size() - 4, 4, ".app") == 0)
+      for (auto b : {"wine", "wine64"}) {
+        fs::path p = it->path() / "Contents/Resources/wine/bin" / b;
+        if (fs::exists(p, ec)) return p.string();
+      }
+  }
+  return "";
+}
+static std::vector<std::string> installedIds() {  // версии Wine, установленные из WineDeck
+  std::vector<std::string> v; std::error_code ec;
+  fs::directory_iterator it(WINEDIR, ec), end;
+  for (; !ec && it != end; it.increment(ec)) {
+    auto n = it->path().filename().string();
+    if (std::regex_match(n, std::regex("[A-Za-z0-9_]+")) && !wineBinIn(it->path()).empty()) v.push_back(n);
+  }
+  std::sort(v.rbegin(), v.rend());
+  return v;
+}
+static std::string selectedId() {
+  std::string s = readFile(ROOT + "/wine_selected");
+  if (std::regex_match(s, std::regex("[A-Za-z0-9_]+")) && !wineBinIn(fs::path(WINEDIR) / s).empty()) return s;
+  auto ids = installedIds();
+  return ids.empty() ? "" : ids[0];
+}
+static std::string wineLabel(const std::string& id) {  // "11_23_staging" -> "Staging 11.23"
+  auto us = id.rfind('_');
+  if (us == std::string::npos) return id;
+  std::string kind = id.substr(us + 1), ver = id.substr(0, us);
+  std::replace(ver.begin(), ver.end(), '_', '.');
+  if (!kind.empty()) kind[0] = (char)toupper(kind[0]);
+  return kind + " " + ver;
+}
 static std::string findWine() {
-  std::ifstream f(ROOT + "/wine_path");  // ручной путь, напр. к GPTK-сборке Wine
-  std::string p;
-  if (f && std::getline(f, p) && fs::exists(p)) return p;
+  std::string p = readFile(ROOT + "/wine_path");  // ручной путь, напр. к GPTK-сборке Wine
+  if (!p.empty() && fs::exists(p)) return p;
+  std::string id = selectedId();
+  if (!id.empty()) return wineBinIn(fs::path(WINEDIR) / id);
   for (auto c : {"/Applications/Wine Stable.app/Contents/Resources/wine/bin/wine",
                  "/Applications/Wine Staging.app/Contents/Resources/wine/bin/wine",
                  "/Applications/Wine Devel.app/Contents/Resources/wine/bin/wine",
@@ -131,6 +182,102 @@ static std::string library() {
   return out + "]";
 }
 
+// ---------- установка Wine из WineDeck (сборки Gcenx) ----------
+struct Rel { std::string kind, ver, id, name, url, digest; long long size = 0; };
+
+static bool rosettaOk() {
+#if defined(__arm64__) || defined(__aarch64__)
+  return fs::exists("/Library/Apple/usr/share/rosetta/rosetta");
+#else
+  return true;
+#endif
+}
+
+static std::vector<Rel> releases() {  // список из кэша; если кэш старый, обновляем его в фоне
+  std::string cache = ROOT + "/wine_releases.json";
+  std::error_code ec;
+  bool stale = !fs::exists(cache, ec);
+  if (!stale) stale = (fs::file_time_type::clock::now() - fs::last_write_time(cache, ec)) > std::chrono::minutes(10);
+  static time_t lastKick = 0;
+  if (stale && time(nullptr) - lastKick > 20) {
+    lastKick = time(nullptr);
+    fs::create_directories(ROOT, ec);
+    std::string cmd = "curl -fsL -m 30 -H 'Accept: application/vnd.github+json' -o '" + cache + ".tmp' '" + WINE_API + "' && mv '" + cache + ".tmp' '" + cache + "'; rm -f '" + cache + ".tmp'";
+    system(("(" + cmd + ") >/dev/null 2>&1 &").c_str());
+  }
+  std::vector<Rel> out;
+  std::ifstream f(cache);
+  std::stringstream ss; ss << f.rdbuf();
+  std::string t = ss.str();
+  std::regex rn(R"re("name"\s*:\s*"(wine-(stable|staging|devel)-([0-9][^"]*?)-(?:osx64|macos-x64)\.tar\.xz)")re");
+  std::regex rs(R"re("size"\s*:\s*(\d+))re"), rd(R"re("digest"\s*:\s*"sha256:([0-9a-f]{64})")re"), ru(R"re("browser_download_url"\s*:\s*"([^"]+)")re");
+  std::vector<std::pair<size_t, std::array<std::string, 3>>> ms;
+  for (std::sregex_iterator it(t.begin(), t.end(), rn), e; it != e; ++it)
+    ms.push_back({(size_t)it->position(), {(*it)[1].str(), (*it)[2].str(), (*it)[3].str()}});
+  for (size_t k = 0; k < ms.size(); k++) {
+    size_t from = ms[k].first, to = k + 1 < ms.size() ? ms[k + 1].first : std::min(t.size(), from + 4000);
+    std::string w = t.substr(from, to - from);
+    std::smatch s, d, u;
+    Rel r; r.name = ms[k].second[0]; r.kind = ms[k].second[1]; r.ver = ms[k].second[2];
+    if (!std::regex_search(w, u, ru) || !std::regex_search(w, s, rs)) continue;
+    r.url = u[1]; r.size = atoll(s[1].str().c_str());
+    if (std::regex_search(w, d, rd)) r.digest = d[1];
+    if (!std::regex_match(r.name, std::regex("[A-Za-z0-9._-]+")) || !std::regex_match(r.url, std::regex("[A-Za-z0-9:/._-]+"))) continue;
+    if (r.url.rfind(WINE_URL_PREFIX, 0) != 0) continue;  // качаем только с репозитория Gcenx
+    std::string id = r.ver + "_" + r.kind;
+    for (auto& ch : id) if (!isalnum((unsigned char)ch)) ch = '_';
+    r.id = id;
+    out.push_back(r);
+  }
+  return out;
+}
+
+static bool installAlive() {
+  long pid = atol(readFile(ROOT + "/wine_pid").c_str());
+  return pid > 1 && (kill((pid_t)pid, 0) == 0 || errno == EPERM);
+}
+
+static std::string wineStatusJson() {
+  std::string st = readFile(ROOT + "/wine_state"), msg;
+  bool busy = st == "downloading" || st == "verifying" || st == "extracting";
+  if (busy && !installAlive()) { st = "error"; msg = "Установка прервана"; }
+  if (st.rfind("error:", 0) == 0) { msg = st.substr(6); st = "error"; }
+  if (st.empty()) st = "idle";
+  long long total = atoll(readFile(ROOT + "/wine_total").c_str()), got = total;
+  if (st == "downloading") {
+    std::error_code ec; auto sz = fs::file_size(readFile(ROOT + "/wine_part"), ec);
+    got = ec ? 0 : (long long)sz;
+  }
+  return "{\"state\":" + str(st) + ",\"msg\":" + str(msg) + ",\"got\":" + std::to_string(got) + ",\"total\":" + std::to_string(total) +
+         ",\"wine\":" + str(findWine()) + ",\"rosetta\":" + (rosettaOk() ? "true" : "false") + "}";
+}
+
+static void startInstall(const Rel& r) {  // скрипт в фоне: скачать, проверить sha256, распаковать, снять карантин
+  std::error_code ec; fs::create_directories(WINEDIR + "/.dl", ec);
+  std::string file = WINEDIR + "/.dl/" + r.name, tmp = WINEDIR + "/" + r.id + ".tmp", dst = WINEDIR + "/" + r.id, S = ROOT + "/wine_state";
+  std::ofstream(ROOT + "/wine_part") << file << ".part\n";
+  std::ofstream(ROOT + "/wine_total") << r.size << "\n";
+  std::ofstream(S) << "downloading\n";
+  std::ofstream sh(ROOT + "/wine_install.sh");
+  sh << "S='" << S << "'\necho $$ > '" << ROOT << "/wine_pid'\n"
+     << "fail(){ echo \"error:$1\" > \"$S\"; rm -rf '" << tmp << "' '" << file << ".part'; exit 1; }\n"
+     << "curl -fsL -m 7200 -o '" << file << ".part' '" << r.url << "' || fail 'Не удалось скачать'\n"
+     << "mv '" << file << ".part' '" << file << "'\n"
+     << "echo verifying > \"$S\"\n"
+     << "A=$( (shasum -a 256 '" << file << "' 2>/dev/null || sha256sum '" << file << "') | cut -d' ' -f1 )\n"
+     << "if [ -n '" << r.digest << "' ] && [ \"$A\" != '" << r.digest << "' ]; then rm -f '" << file << "'; fail 'Контрольная сумма не совпала'; fi\n"
+     << "echo extracting > \"$S\"\n"
+     << "rm -rf '" << tmp << "'; mkdir -p '" << tmp << "'\n"
+     << "tar -xJf '" << file << "' -C '" << tmp << "' || fail 'Не удалось распаковать'\n"
+     << "xattr -dr com.apple.quarantine '" << tmp << "' 2>/dev/null\n"
+     << "rm -rf '" << dst << "'; mv '" << tmp << "' '" << dst << "' || fail 'Не удалось установить'\n"
+     << "rm -f '" << file << "'\n"
+     << "echo '" << r.id << "' > '" << ROOT << "/wine_selected'\n"
+     << "echo done > \"$S\"\n";
+  sh.close();
+  system(("(sh '" + ROOT + "/wine_install.sh' >> '" + LOG + "' 2>&1 &)").c_str());
+}
+
 static std::string handle(const std::string& req) {
   std::string raw = firstArg(req), parts[3];
   for (int i = 0, p = 0; i < (int)raw.size(); i++) {
@@ -161,7 +308,7 @@ static std::string handle(const std::string& req) {
     bool pfx = fs::exists(PFX + "/system.reg"), steam = !roots().empty();
     bool tricks = fs::exists("/opt/homebrew/bin/winetricks") || fs::exists("/usr/local/bin/winetricks");
     return std::string("{\"wine\":") + str(wine) + ",\"prefix\":" + (pfx ? "true" : "false") +
-           ",\"steam\":" + (steam ? "true" : "false") + ",\"winetricks\":" + (tricks ? "true" : "false") + "}";
+           ",\"steam\":" + (steam ? "true" : "false") + ",\"winetricks\":" + (tricks ? "true" : "false") + ",\"rosetta\":" + (rosettaOk() ? "true" : "false") + "}";
   }
   if (act == "library") return library();
   if (act == "log") {
@@ -170,6 +317,42 @@ static std::string handle(const std::string& req) {
     std::streamoff sz = f.tellg(), from = sz > 20000 ? sz - 20000 : 0;
     f.seekg(from); std::stringstream ss; ss << f.rdbuf();
     return str(ss.str());
+  }
+  if (act == "wine_list") {
+    auto rs = releases(); std::string o = "[";
+    for (size_t i = 0; i < rs.size() && i < 8; i++) {
+      if (i) o += ",";
+      o += "{\"i\":" + std::to_string(i) + ",\"kind\":" + str(rs[i].kind) + ",\"ver\":" + str(rs[i].ver) + ",\"id\":" + str(rs[i].id) + ",\"mb\":" + std::to_string(rs[i].size / 1048576) + "}";
+    }
+    return o + "]";
+  }
+  if (act == "wine_installed") {
+    std::string o = "{\"items\":[";
+    auto ids = installedIds();
+    for (size_t i = 0; i < ids.size(); i++) o += std::string(i ? "," : "") + "{\"id\":" + str(ids[i]) + ",\"label\":" + str(wineLabel(ids[i])) + "}";
+    return o + "],\"selected\":" + str(selectedId()) + "}";
+  }
+  if (act == "wine_status") return wineStatusJson();
+  if (act == "wine_install") {
+    std::string st = readFile(ROOT + "/wine_state");
+    if ((st == "downloading" || st == "verifying" || st == "extracting") && installAlive()) return "{\"error\":\"Установка уже идёт\"}";
+    auto rs = releases();
+    if (!std::regex_match(arg, std::regex("[0-9]{1,2}")) || std::stoul(arg) >= rs.size() || std::stoul(arg) >= 8) return "{\"error\":\"Список версий ещё не загружен\"}";
+    startInstall(rs[std::stoul(arg)]);
+    return "\"ok\"";
+  }
+  if (act == "wine_use" || act == "wine_remove") {
+    if (!std::regex_match(arg, std::regex("[A-Za-z0-9_]+")) || wineBinIn(fs::path(WINEDIR) / arg).empty()) return "{\"error\":\"Такой версии нет\"}";
+    if (act == "wine_use") std::ofstream(ROOT + "/wine_selected") << arg << "\n";
+    else {
+      system(("rm -rf '" + WINEDIR + "/" + arg + "'").c_str());
+      if (readFile(ROOT + "/wine_selected") == arg) std::remove((ROOT + "/wine_selected").c_str());
+    }
+    return "\"ok\"";
+  }
+  if (act == "rosetta_install") {
+    bg("Установка Rosetta", "osascript -e 'do shell script \"softwareupdate --install-rosetta --agree-to-license\" with administrator privileges'");
+    return "\"ok\"";
   }
   if (act == "clearcache") { system(("rm -rf '" + CACHE + "'").c_str()); return "\"ok\""; }
   if (act == "img") {  // кэш картинок Steam на диске: отдаём из ~/WineDeck/cache, иначе качаем в фоне
@@ -198,7 +381,7 @@ static std::string handle(const std::string& req) {
   }
   if (act == "kill") { bg("Остановить Wine", "'" + fs::path(wine).parent_path().string() + "/wineserver' -k"); return "\"ok\""; }
   if (act == "openlog") { system(("open '" + ROOT + "'").c_str()); return "\"ok\""; }
-  if (wine.empty()) return "{\"error\":\"Wine не найден. Скачай Wine Stable с github.com/Gcenx/macOS_Wine_builds/releases и перенеси Wine Stable.app в /Applications\"}";
+  if (wine.empty()) return "{\"error\":\"Wine не найден. Открой раздел Wine (бокал в инструментах) и установи нужную версию\"}";
 
   if (act == "init") bg("Создание окружения", env + W + " wineboot -u");
   else if (act == "cfg") bg("winecfg", env + W + " winecfg");
@@ -231,7 +414,13 @@ int main(int argc, char** argv) {
     std::cout << "UI_BYTES " << ui.size() << "\nSTATUS " << handle("[\"status||\"]") << "\nLIBRARY " << handle("[\"library||\"]") << "\nIMG " << handle("[\"img|730_icon|\"]").substr(0, 40) << "\n";
     return ui.empty() ? 1 : 0;
   }
+  if (argc > 2 && std::string(argv[1]) == "--call") {  // для тестов: один запрос к бэкенду без окна
+    std::cout << handle(std::string("[\"") + argv[2] + "\"]") << "\n";
+    return 0;
+  }
   webview::webview w(false, nullptr);
+  if (const char* sv = getenv("WINEDECK_START_VIEW"))  // для CI-скриншотов: открыть нужный экран
+    if (std::regex_match(sv, std::regex("[a-z]+"))) w.init(std::string("window.__startView='") + sv + "';");
   w.set_title("WineDeck");
   w.set_size(1280, 800, WEBVIEW_HINT_NONE);
   w.bind("api", [](const std::string& req) { return handle(req); });
