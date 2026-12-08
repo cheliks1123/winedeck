@@ -11,8 +11,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: pip install playwright && python -m playwright install --with-deps chromium
+      - run: pip install playwright pillow && python -m playwright install --with-deps chromium
       - run: python tests/ui_test.py
+      - run: python tests/icon_test.py
 
   build-macos:         # сборка на настоящем macOS (WKWebView), самотест, упаковка .app
     runs-on: macos-latest
@@ -24,6 +25,8 @@ jobs:
           cmake --build build -j4
       - name: Самотест (поиск игр на фейковой домашней папке)
         run: sh tests/selftest.sh build/WineDeck
+      - name: Тест установки Wine (поддельный сервер, проверка sha256)
+        run: sh tests/wine_install_test.sh build/WineDeck
       - name: Упаковка WineDeck.app
         run: sh package.sh
       - uses: actions/upload-artifact@v4
@@ -79,3 +82,30 @@ jobs:
           mkdir -p "$HOME/WineDeck"
           "$WINE" wineboot -u
           test -f "$WINEPREFIX/system.reg" && echo "PASS префикс создан"
+
+  app-screenshots:     # настоящее окно WineDeck на macOS: скриншоты экранов (если экран не отдаётся, снимки будут чёрными)
+    needs: build-macos
+    runs-on: macos-latest
+    continue-on-error: true
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: WineDeck-macOS }
+      - name: Скриншоты окна
+        run: |
+          ditto -x -k WineDeck.zip .
+          FAKE="$RUNNER_TEMP/home"; mkdir -p "$FAKE"
+          sh tests/make_fixture.sh "$FAKE"
+          cp tests/fixtures/wine_releases.json "$FAKE/WineDeck/wine_releases.json"
+          mkdir -p shots
+          for v in lib tools wine log; do
+            open -n --env WINEDECK_HOME="$FAKE" --env WINEDECK_START_VIEW="$v" "$PWD/WineDeck.app"
+            sleep 14
+            screencapture -x "shots/$v.png" || true
+            pkill -x WineDeck || true
+            sleep 2
+          done
+          ls -l shots
+      - uses: actions/upload-artifact@v4
+        with: { name: screenshots, path: shots/ }
