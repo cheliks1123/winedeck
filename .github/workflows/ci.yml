@@ -49,13 +49,16 @@ jobs:
           gh release view "$TAG" --repo $REPO --json assets -q '.assets[].name'
           NAME=""
           for kind in stable staging devel; do   # берём stable, если в релизе нет, то staging или devel
-            NAME=$(gh release view "$TAG" --repo $REPO --json assets -q '.assets[].name' | grep -E "^wine-$kind-.*-osx64\.tar\.xz$" | head -1 || true)
+            NAME=$(gh release view "$TAG" --repo $REPO --json assets -q '.assets[].name' | grep -E "^wine-$kind-.*-(osx64|macos-x64)\.tar\.xz$" | head -1 || true)
             [ -n "$NAME" ] && break
           done
           [ -n "$NAME" ] || { echo "В релизе $TAG нет подходящего архива Wine"; exit 1; }
           echo "Скачиваю $NAME"
           gh release download "$TAG" --repo $REPO --pattern "$NAME"
-          shasum -a 256 "$NAME"
+          DIGEST=$(gh api "repos/$REPO/releases/tags/$TAG" --jq ".assets[] | select(.name==\"$NAME\") | .digest" || true)
+          ACTUAL="sha256:$(shasum -a 256 "$NAME" | cut -d' ' -f1)"
+          echo "digest от GitHub: ${DIGEST:-нет}"; echo "посчитано:        $ACTUAL"
+          if [ -n "$DIGEST" ] && [ "$DIGEST" != "null" ] && [ "$DIGEST" != "$ACTUAL" ]; then echo "Контрольная сумма не совпала"; exit 1; fi
           tar -xJf "$NAME"
           APP=$(ls -d Wine*.app | head -1)
           sudo mv "$APP" /Applications/
