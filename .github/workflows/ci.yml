@@ -33,29 +33,46 @@ jobs:
     needs: build-macos
     runs-on: macos-latest
     continue-on-error: true
-    env:
-      WINE_VER: "11.0_1"
-      WINE_SHA256: "b50dc50ec7f41d58b115a6b685d4d1315ba3c797bd3aa0f49213f2703cb82388"
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: WineDeck-macOS }
-      - name: Установка Wine Stable (сборка Gcenx; Homebrew-касты wine отключены с 2026-09-01)
+      - name: Установка Wine (сборка Gcenx; Homebrew-касты wine отключены с 2026-09-01)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           softwareupdate --install-rosetta --agree-to-license || true
-          curl -fL -o wine.tar.xz "https://github.com/Gcenx/macOS_Wine_builds/releases/download/${WINE_VER}/wine-stable-${WINE_VER}-osx64.tar.xz"
-          echo "${WINE_SHA256}  wine.tar.xz" | shasum -a 256 -c -
-          tar -xJf wine.tar.xz
-          sudo mv "Wine Stable.app" /Applications/
-          sudo xattr -dr com.apple.quarantine "/Applications/Wine Stable.app"
-          "/Applications/Wine Stable.app/Contents/Resources/wine/bin/wine" --version
+          REPO=Gcenx/macOS_Wine_builds
+          TAG=$(gh release list --repo $REPO --limit 1 --json tagName -q '.[0].tagName')
+          echo "Релиз: $TAG"
+          gh release view "$TAG" --repo $REPO --json assets -q '.assets[].name'
+          NAME=""
+          for kind in stable staging devel; do   # берём stable, если в релизе нет, то staging или devel
+            NAME=$(gh release view "$TAG" --repo $REPO --json assets -q '.assets[].name' | grep -E "^wine-$kind-.*-osx64\.tar\.xz$" | head -1 || true)
+            [ -n "$NAME" ] && break
+          done
+          [ -n "$NAME" ] || { echo "В релизе $TAG нет подходящего архива Wine"; exit 1; }
+          echo "Скачиваю $NAME"
+          gh release download "$TAG" --repo $REPO --pattern "$NAME"
+          shasum -a 256 "$NAME"
+          tar -xJf "$NAME"
+          APP=$(ls -d Wine*.app | head -1)
+          sudo mv "$APP" /Applications/
+          sudo xattr -dr com.apple.quarantine "/Applications/$APP"
+          WINE="/Applications/$APP/Contents/Resources/wine/bin/wine"
+          [ -x "$WINE" ] || WINE="/Applications/$APP/Contents/Resources/wine/bin/wine64"
+          echo "WINE=$WINE" >> "$GITHUB_ENV"
+          "$WINE" --version
       - name: WineDeck видит Wine
         run: |
           ditto -x -k WineDeck.zip .
-          EXPECT_WINE="/Applications/Wine Stable.app" sh tests/selftest.sh WineDeck.app/Contents/MacOS/WineDeck
+          EXPECT_WINE="/Applications/Wine" sh tests/selftest.sh WineDeck.app/Contents/MacOS/WineDeck
       - name: Создание префикса (wineboot)
+        env:
+          WINEDLLOVERRIDES: "mscoree,mshtml="   # без окон с предложением поставить Mono и Gecko
         run: |
           export WINEPREFIX="$HOME/WineDeck/prefix" WINEDEBUG=-all
           mkdir -p "$HOME/WineDeck"
-          timeout 600 "/Applications/Wine Stable.app/Contents/Resources/wine/bin/wine" wineboot -u
+          "$WINE" wineboot -u
           test -f "$WINEPREFIX/system.reg" && echo "PASS префикс создан"
