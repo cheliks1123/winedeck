@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <sys/types.h>
+#include <unistd.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -57,7 +58,7 @@ static std::string wineBinIn(const fs::path& dir) {  // Wine*.app внутри �
     if (n.size() > 4 && n.compare(n.size() - 4, 4, ".app") == 0)
       for (auto b : {"wine", "wine64"}) {
         fs::path p = it->path() / "Contents/Resources/wine/bin" / b;
-        if (fs::exists(p, ec)) return p.string();
+        if (fs::exists(p, ec) && access(p.c_str(), X_OK) == 0) return p.string();
       }
   }
   return "";
@@ -99,6 +100,22 @@ static std::string findWine() {
                  "/opt/homebrew/bin/wine", "/usr/local/bin/wine", "/opt/homebrew/bin/wine64", "/usr/local/bin/wine64"})
     if (fs::exists(c)) return c;
   return "";
+}
+
+static bool steamExeIn(const std::string& pfx) {  // установлен ли steam.exe в этом префиксе
+  std::error_code ec;
+  return fs::exists(fs::path(pfx) / "drive_c/Program Files (x86)/Steam/steam.exe", ec);
+}
+
+static std::vector<std::string> allPrefixes() {  // основной, ~/.wine, Whisky, CrossOver
+  std::vector<std::string> v = {PFX, HOME + "/.wine"};
+  std::error_code ec;
+  for (auto base : {HOME + "/Library/Containers/com.isaacmarovitz.Whisky/Bottles", HOME + "/Library/Application Support/CrossOver/Bottles"}) {
+    fs::directory_iterator it(base, ec), end;
+    for (; !ec && it != end; it.increment(ec)) if (it->is_directory(ec)) v.push_back(it->path().string());
+    ec.clear();
+  }
+  return v;
 }
 
 static std::string firstArg(const std::string& req) {  // ["action|arg|flags"]
@@ -232,6 +249,8 @@ static std::vector<Rel> releases() {  // список из кэша; если к
   return out;
 }
 
+static bool busyState(const std::string& s) { return s == "downloading" || s == "verifying" || s == "extracting" || s == "waiting"; }
+
 static bool installAlive() {
   long pid = atol(readFile(ROOT + "/wine_pid").c_str());
   return pid > 1 && (kill((pid_t)pid, 0) == 0 || errno == EPERM);
@@ -239,12 +258,13 @@ static bool installAlive() {
 
 static std::string wineStatusJson() {
   std::string st = readFile(ROOT + "/wine_state"), msg;
-  bool busy = st == "downloading" || st == "verifying" || st == "extracting";
+  bool busy = busyState(st);
   if (busy && !installAlive()) { st = "error"; msg = "Установка прервана"; }
   if (st.rfind("error:", 0) == 0) { msg = st.substr(6); st = "error"; }
   if (st.empty()) st = "idle";
+  if (st == "waiting") msg = "Нет сети, пробую снова";
   long long total = atoll(readFile(ROOT + "/wine_total").c_str()), got = total;
-  if (st == "downloading") {
+  if (st == "downloading" || st == "waiting") {
     std::error_code ec; auto sz = fs::file_size(readFile(ROOT + "/wine_part"), ec);
     got = ec ? 0 : (long long)sz;
   }
@@ -252,30 +272,84 @@ static std::string wineStatusJson() {
          ",\"wine\":" + str(findWine()) + ",\"rosetta\":" + (rosettaOk() ? "true" : "false") + "}";
 }
 
-static void startInstall(const Rel& r) {  // скрипт в фоне: скачать, проверить sha256, распаковать, снять карантин
+static void startInstall(const Rel& r) {  // скрипт в фоне: скачать с докачкой и повторами, проверить sha256 и размер, распаковать
   std::error_code ec; fs::create_directories(WINEDIR + "/.dl", ec);
   std::string file = WINEDIR + "/.dl/" + r.name, tmp = WINEDIR + "/" + r.id + ".tmp", dst = WINEDIR + "/" + r.id, S = ROOT + "/wine_state";
   std::ofstream(ROOT + "/wine_part") << file << ".part\n";
   std::ofstream(ROOT + "/wine_total") << r.size << "\n";
   std::ofstream(S) << "downloading\n";
-  std::ofstream sh(ROOT + "/wine_install.sh");
-  sh << "S='" << S << "'\necho $$ > '" << ROOT << "/wine_pid'\n"
-     << "fail(){ echo \"error:$1\" > \"$S\"; rm -rf '" << tmp << "' '" << file << ".part'; exit 1; }\n"
-     << "curl -fsL -m 7200 -o '" << file << ".part' '" << r.url << "' || fail 'Не удалось скачать'\n"
-     << "mv '" << file << ".part' '" << file << "'\n"
-     << "echo verifying > \"$S\"\n"
-     << "A=$( (shasum -a 256 '" << file << "' 2>/dev/null || sha256sum '" << file << "') | cut -d' ' -f1 )\n"
-     << "if [ -n '" << r.digest << "' ] && [ \"$A\" != '" << r.digest << "' ]; then rm -f '" << file << "'; fail 'Контрольная сумма не совпала'; fi\n"
-     << "echo extracting > \"$S\"\n"
-     << "rm -rf '" << tmp << "'; mkdir -p '" << tmp << "'\n"
-     << "tar -xJf '" << file << "' -C '" << tmp << "' || fail 'Не удалось распаковать'\n"
-     << "xattr -dr com.apple.quarantine '" << tmp << "' 2>/dev/null\n"
-     << "rm -rf '" << dst << "'; mv '" << tmp << "' '" << dst << "' || fail 'Не удалось установить'\n"
-     << "rm -f '" << file << "'\n"
-     << "echo '" << r.id << "' > '" << ROOT << "/wine_selected'\n"
-     << "echo done > \"$S\"\n";
-  sh.close();
+  std::string t = R"SH(S='@S@'
+echo $$ > '@ROOT@/wine_pid'
+rm -f '@ROOT@/wine_retries' '@ROOT@/wine_cancel'
+echo '=== Установка Wine @ID@ ==='
+fail(){ echo "Ошибка: $1"; echo "error:$1" > "$S"; rm -rf '@TMP@'; exit 1; }
+attempt=0
+while :; do
+  attempt=$((attempt+1)); tries=0
+  while :; do
+    SZ=$(wc -c < '@FILE@.part' 2>/dev/null | tr -d ' '); SZ=${SZ:-0}
+    [ "$SZ" -ge @TOTAL@ ] && [ @TOTAL@ -gt 0 ] && break
+    [ "$tries" = 0 ] && echo 'Скачиваю архив...'
+    echo downloading > "$S"
+    curl -fsL -C - --connect-timeout 15 --speed-limit 1024 --speed-time 30 -o '@FILE@.part' '@URL@' && break
+    tries=$((tries+1)); echo "$tries" >> '@ROOT@/wine_retries'
+    echo "Нет связи, пробую снова ($tries)..."
+    [ "$tries" -ge 8 ] && fail 'Не удалось скачать (нет сети?)'
+    echo waiting > "$S"; sleep @SLEEP@
+  done
+  mv '@FILE@.part' '@FILE@'
+  echo verifying > "$S"; echo 'Проверка файлов...'
+  A=$( (shasum -a 256 '@FILE@' 2>/dev/null || sha256sum '@FILE@') | cut -d' ' -f1 )
+  SZ=$(wc -c < '@FILE@' | tr -d ' ')
+  OK=1
+  [ -n '@DIGEST@' ] && [ "$A" != '@DIGEST@' ] && OK=0
+  [ @TOTAL@ -gt 0 ] && [ "$SZ" -ne @TOTAL@ ] && OK=0
+  [ "$OK" = 1 ] && break
+  rm -f '@FILE@'
+  [ "$attempt" -ge 2 ] && fail 'Контрольная сумма не совпала'
+done
+echo extracting > "$S"; echo 'Распаковка...'
+rm -rf '@TMP@'; mkdir -p '@TMP@'
+tar -xJf '@FILE@' -C '@TMP@' || fail 'Не удалось распаковать'
+set -- '@TMP@'/*.app/Contents/Resources/wine/bin/wine
+[ -x "$1" ] || { set -- '@TMP@'/*.app/Contents/Resources/wine/bin/wine64; [ -x "$1" ] || fail 'В архиве нет Wine'; }
+xattr -dr com.apple.quarantine '@TMP@' 2>/dev/null
+rm -rf '@DST@'; mv '@TMP@' '@DST@' || fail 'Не удалось установить'
+rm -f '@FILE@'
+echo '@ID@' > '@ROOT@/wine_selected'
+echo done > "$S"; echo 'Готово: Wine установлен'
+)SH";
+  const char* sl = getenv("WINEDECK_RETRY_SLEEP");
+  std::vector<std::pair<std::string, std::string>> kv = {{"@S@", S}, {"@ROOT@", ROOT}, {"@TMP@", tmp}, {"@FILE@", file}, {"@URL@", r.url}, {"@DIGEST@", r.digest},
+                                                         {"@TOTAL@", std::to_string(r.size)}, {"@DST@", dst}, {"@ID@", r.id}, {"@SLEEP@", sl ? sl : "5"}};
+  for (auto& p : kv) for (size_t pos; (pos = t.find(p.first)) != std::string::npos;) t.replace(pos, p.first.size(), p.second);
+  std::ofstream(ROOT + "/wine_install.sh") << t;
   system(("(sh '" + ROOT + "/wine_install.sh' >> '" + LOG + "' 2>&1 &)").c_str());
+}
+
+// ---------- настройки (тема, фильтр библиотеки, печать в терминале) ----------
+static const std::string SETF = ROOT + "/settings.txt";
+static bool settingOk(const std::string& k, const std::string& v) {
+  if (k == "theme") return v == "wine" || v == "black" || v == "yellow" || v == "white" || v == "ocean" || v == "forest" || v == "violet" || v == "sunset";
+  if (k == "color") return v == "auto" || std::regex_match(v, std::regex("[0-9a-f]{6}"));
+  if (k == "radius") return v == "s" || v == "m" || v == "l";
+  if (k == "glow") return v == "0" || v == "1";
+  if (k == "accent" || k == "typing") return v == "0" || v == "1";
+  if (k == "sort") return v == "name" || v == "size";
+  if (k == "gpu") return v == "0" || v == "1";  // 1 = Steam рисует через видеокарту, 0/нет = программная отрисовка (по умолчанию)
+  if (k == "src") return v == "all" || v == "wine" || v == "mac";
+  return false;
+}
+static std::map<std::string, std::string> readSettings() {
+  std::map<std::string, std::string> m = {{"theme", "wine"}, {"accent", "0"}, {"typing", "1"}, {"sort", "name"}, {"src", "all"}, {"color", "auto"}, {"radius", "m"}, {"glow", "1"}};
+  std::ifstream f(SETF); std::string line;
+  while (std::getline(f, line)) {
+    auto eq = line.find('=');
+    if (eq == std::string::npos) continue;
+    std::string k = line.substr(0, eq), v = line.substr(eq + 1);
+    if (settingOk(k, v)) m[k] = v;
+  }
+  return m;
 }
 
 static std::string handle(const std::string& req) {
@@ -295,6 +369,25 @@ static std::string handle(const std::string& req) {
     if (it != PFXOF.end()) pfx = it->second;
     if (pfx.empty()) { bg("Запуск игры " + arg, "open 'steam://rungameid/" + arg + "'"); return "\"ok\""; }
   }
+  std::string pre;  // команда перед запуском (копирование Steam в префикс WineDeck)
+  if (act == "steam_run" || act == "play") {  // steam.exe должен существовать; иначе ищем Steam в других префиксах
+    if (!steamExeIn(pfx)) {
+      std::string found;
+      for (auto& q : allPrefixes()) if (q != PFX && steamExeIn(q)) { found = q; break; }
+      std::error_code ec;
+      if (!found.empty()) {
+        fs::path src = fs::path(found) / "drive_c/Program Files (x86)/Steam";
+        bool hasGames = fs::exists(src / "steamapps/common", ec) && !fs::is_empty(src / "steamapps/common", ec);
+        if (hasGames || act == "play") pfx = found;  // с играми не копируем (много места), запускаем на месте
+        else {  // чистый Steam: переносим копией в префикс WineDeck
+          pfx = PFX;
+          pre = "mkdir -p '" + PFX + "/drive_c/Program Files (x86)' && cp -R '" + src.string() + "' '" + PFX + "/drive_c/Program Files (x86)/' && echo 'Steam скопирован из " + found + "' && ";
+        }
+      } else if (fs::exists(fs::path(HOME) / "Library/Application Support/Steam/steamapps", ec)) {
+        bg("Запуск Steam", act == "play" ? "open 'steam://rungameid/" + arg + "'" : "open -a Steam"); return "\"ok\"";
+      } else return "{\"error\":\"Steam не найден (нет steam.exe ни в одном префиксе). Нажми «Установить Steam» и дойди до конца установщика\"}";
+    }
+  }
   std::string env = "WINEPREFIX='" + pfx + "' WINEDEBUG=-all ";
   if (flags.find("msync") != std::string::npos) env += "WINEMSYNC=1 ";
   if (flags.find("esync") != std::string::npos) env += "WINEESYNC=1 ";
@@ -302,10 +395,12 @@ static std::string handle(const std::string& req) {
   if (flags.find("hud") != std::string::npos) env += "DXVK_HUD=fps MTL_HUD_ENABLED=1 ";
   std::string W = "'" + wine + "'";
   std::string steamExe = "'C:\\Program Files (x86)\\Steam\\steam.exe'";
-  std::string cef = " -no-cef-sandbox -cef-disable-gpu";  // лечит чёрное окно/падение Steam на маке
+  auto st = readSettings();
+  bool gpu = st.count("gpu") && st["gpu"] == "1";  // по умолчанию программная отрисовка (против чёрного окна)
+  std::string cef = gpu ? " -no-cef-sandbox" : " -no-cef-sandbox -cef-disable-gpu -cef-disable-gpu-compositing";  // gpu=1 в settings.txt включает отрисовку через видеокарту
 
   if (act == "status") {
-    bool pfx = fs::exists(PFX + "/system.reg"), steam = !roots().empty();
+    bool pfx = fs::exists(PFX + "/system.reg"), steam = !roots().empty(); for (auto& q : allPrefixes()) steam = steam || steamExeIn(q);
     bool tricks = fs::exists("/opt/homebrew/bin/winetricks") || fs::exists("/usr/local/bin/winetricks");
     return std::string("{\"wine\":") + str(wine) + ",\"prefix\":" + (pfx ? "true" : "false") +
            ",\"steam\":" + (steam ? "true" : "false") + ",\"winetricks\":" + (tricks ? "true" : "false") + ",\"rosetta\":" + (rosettaOk() ? "true" : "false") + "}";
@@ -317,6 +412,20 @@ static std::string handle(const std::string& req) {
     std::streamoff sz = f.tellg(), from = sz > 20000 ? sz - 20000 : 0;
     f.seekg(from); std::stringstream ss; ss << f.rdbuf();
     return str(ss.str());
+  }
+  if (act == "settings_get") {
+    std::string o = "{"; bool first = true;
+    for (auto& kv : readSettings()) { o += std::string(first ? "" : ",") + "\"" + kv.first + "\":" + str(kv.second); first = false; }
+    return o + "}";
+  }
+  if (act == "settings_set") {  // arg вида "theme_black"
+    auto us = arg.find('_');
+    std::string k = arg.substr(0, us), v = us == std::string::npos ? "" : arg.substr(us + 1);
+    if (!settingOk(k, v)) return "{\"error\":\"Неверная настройка\"}";
+    auto m = readSettings(); m[k] = v;
+    std::ofstream f(SETF);
+    for (auto& kv : m) f << kv.first << "=" << kv.second << "\n";
+    return "\"ok\"";
   }
   if (act == "wine_list") {
     auto rs = releases(); std::string o = "[";
@@ -335,10 +444,17 @@ static std::string handle(const std::string& req) {
   if (act == "wine_status") return wineStatusJson();
   if (act == "wine_install") {
     std::string st = readFile(ROOT + "/wine_state");
-    if ((st == "downloading" || st == "verifying" || st == "extracting") && installAlive()) return "{\"error\":\"Установка уже идёт\"}";
+    if (busyState(st) && installAlive()) return "{\"error\":\"Установка уже идёт\"}";
     auto rs = releases();
     if (!std::regex_match(arg, std::regex("[0-9]{1,2}")) || std::stoul(arg) >= rs.size() || std::stoul(arg) >= 8) return "{\"error\":\"Список версий ещё не загружен\"}";
     startInstall(rs[std::stoul(arg)]);
+    return "\"ok\"";
+  }
+  if (act == "wine_cancel") {  // остановить установку и убрать недокачанное
+    long pid = atol(readFile(ROOT + "/wine_pid").c_str());
+    if (pid > 1) system(("pkill -P " + std::to_string(pid) + " 2>/dev/null; kill " + std::to_string(pid) + " 2>/dev/null").c_str());
+    system(("rm -f '" + readFile(ROOT + "/wine_part") + "'; rm -rf '" + WINEDIR + "'/*.tmp").c_str());
+    std::ofstream(ROOT + "/wine_state") << "idle\n";
     return "\"ok\"";
   }
   if (act == "wine_use" || act == "wine_remove") {
@@ -385,9 +501,10 @@ static std::string handle(const std::string& req) {
 
   if (act == "init") bg("Создание окружения", env + W + " wineboot -u");
   else if (act == "cfg") bg("winecfg", env + W + " winecfg");
-  else if (act == "steam_install")
-    bg("Установка Steam", "curl -L -o '" + ROOT + "/SteamSetup.exe' https://cdn.cloudflare.steamstatic.com/client/installer/SteamSetup.exe && " + env + W + " '" + ROOT + "/SteamSetup.exe'");
-  else if (act == "steam_run") bg("Запуск Steam", env + "cd '" + STEAMDIR + "' && " + W + " " + steamExe + cef);
+  else if (act == "steam_install")  // -f: не сохранять страницу ошибки как exe; /S: тихая установка в C:\\Program Files (x86)\\Steam
+    bg("Установка Steam", "curl -fL -o '" + ROOT + "/SteamSetup.exe' https://cdn.cloudflare.steamstatic.com/client/installer/SteamSetup.exe && " + env + W + " '" + ROOT + "/SteamSetup.exe' /S ; " +
+       "if [ -f '" + STEAMDIR + "/steam.exe' ]; then echo 'Steam установлен'; else echo 'ОШИБКА: steam.exe не появился, установка не удалась'; fi");
+  else if (act == "steam_run") bg("Запуск Steam", pre + env + "cd '" + pfx + "/drive_c/Program Files (x86)/Steam' && " + W + " " + steamExe + cef);
   else if (act == "play" && !arg.empty()) bg("Запуск игры " + arg, env + "cd '" + pfx + "/drive_c/Program Files (x86)/Steam' && " + W + " " + steamExe + cef + " -applaunch " + arg);
   else if (act == "tricks") {  // белый список, чтобы ничего лишнего не выполнилось
     std::string verbs = arg == "dx" ? "d3dx9 d3dx10 d3dx11_43 d3dcompiler_47" : arg == "vc" ? "vcrun2022" :

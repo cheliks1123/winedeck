@@ -6,16 +6,25 @@ UI = "file://" + str(pathlib.Path(__file__).resolve().parent.parent / "ui.html")
 MOCK = """window.__calls=[];let ws={state:'idle',got:0,total:100},inst=[];const G=[["Portal 2",620,12],["Counter-Strike 2",730,33],["ELDEN RING",1245620,50]];
 window.api=async s=>{window.__calls.push(s);const a=s.split('|')[0];
 if(a==='status')return{wine:"/x/wine",prefix:true,steam:true,winetricks:true};
-if(a==='library')return G.map(g=>({name:g[0],id:g[1],size:g[2]*1073741824,src:"wine"}));
+if(a==='library')return G.map(g=>({name:g[0],id:g[1],size:g[2]*1073741824,src:g[0]==="Counter-Strike 2"?"mac":"wine"}));
 if(a==='img')return s.includes('620_icon')?"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7":"";
+if(window.__fail&&a==='steam_install')return{error:'Wine не найден. Открой раздел Wine (бокал в инструментах) и установи нужную версию'};
+if(a==='settings_get')return{theme:'wine',accent:'0',typing:'1',sort:'name',src:'all',color:'auto',radius:'m',glow:'1'};
+if(a==='settings_set')return'ok';
+if(window.__live&&a==='wine_status')return{state:'downloading',msg:'',got:41,total:100,wine:'',rosetta:true};
+if(window.__waiting&&a==='wine_status')return{state:'waiting',msg:'',got:10,total:100,wine:'/x/Wine Staging.app/Contents/Resources/wine/bin/wine',rosetta:true};
+if(a==='wine_cancel'){ws={state:'idle',got:0,total:100};return'ok'}
 if(a==='wine_list')return[{i:0,kind:'staging',ver:'11.99',id:'11_99_staging',mb:250},{i:1,kind:'devel',ver:'11.98',id:'11_98_devel',mb:249}];
 if(a==='wine_installed')return{items:inst,selected:inst.length?inst[0].id:''};
 if(a==='wine_status'){if(ws.state==='downloading'){ws.got+=50;if(ws.got>=ws.total){ws.state='done';inst=[{id:'11_99_staging',label:'Staging 11.99'}]}}return{state:ws.state,msg:'',got:ws.got,total:ws.total,wine:'/x/Wine Staging.app/Contents/Resources/wine/bin/wine',rosetta:true}}
 if(a==='wine_install'){ws={state:'downloading',got:0,total:100};return'ok'}
 if(a==='wine_remove'){inst=[];return'ok'}
 if(a==='wine_use')return'ok';
-if(a==='log')return"";return"ok"}"""
+if(a==='log')return window.__logtext||"";return"ok"}"""
 fails = []
+def to_set(pg):
+    pg.click(".rb[data-v=tools]"); pg.click(".tool[data-a=viewset]"); pg.wait_for_selector("#sn [data-th]")
+
 
 def check(name, cond):
     print(("PASS " if cond else "FAIL ") + name)
@@ -77,6 +86,79 @@ with sync_playwright() as p:
 
     pg, errs = open_page(); pg.click(".rb[data-v=tools]"); pg.click(".tool[data-a=wineview]")
     check("плитка Wine в инструментах открывает раздел", pg.is_visible("#wine"))
+
+    pg, errs = open_page(); pg.wait_for_selector(".hero h1"); pg.click("#st"); pg.wait_for_selector("#wn [data-i]")
+    pg.click("#wn [data-i='0']"); pg.wait_for_selector("#wn [data-c]")
+    check("во время установки есть кнопка отмены", pg.is_visible("#wn [data-c]"))
+    pg.click("#wn [data-c]"); pg.wait_for_selector("#wn .pbar", state="detached")
+    check("отмена шлёт wine_cancel и убирает прогресс", any(x.startswith("wine_cancel|") for x in calls(pg)))
+    pg, errs = open_page(); pg.evaluate("window.__waiting=true"); pg.click("#st"); pg.wait_for_selector("#wn .pg")
+    check("при потере сети написано «Нет сети»", "Нет сети" in pg.inner_text("#wn .pg"))
+    pg, errs = open_page(); pg.evaluate("window.__fail=true"); pg.click(".rb[data-v=tools]"); pg.click(".tool[data-a=steam_install]")
+    pg.wait_for_selector("#toast.show")
+    check("ошибка «Wine не найден» видна в приложении (не alert)", "Wine не найден" in pg.inner_text("#toast"))
+    pg.wait_for_selector("#wn [data-i]")
+    check("при отсутствии Wine сразу открывается раздел Wine", pg.is_visible("#wine"))
+    check("нет JS-ошибок (нет Wine)", not errs)
+
+    # --- настройки: темы, цвет под игру ---
+    pg, errs = open_page(); pg.wait_for_selector(".hero h1"); to_set(pg); pg.wait_for_selector("#sn [data-th]")
+    check("плитка «Вид» в инструментах открывает настройки", pg.is_visible("#set"))
+    check("в настройках 8 тем", pg.locator("#sn [data-th]").count() == 8)
+    pg.click("#sn [data-th=ocean]"); pg.wait_for_timeout(150)
+    check("тема Океан: акцент синий", pg.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--ac').trim()") == "#5b9dff")
+    pg.click("#sn [data-th=yellow]"); pg.wait_for_timeout(200)
+    check("тема переключается на чёрно-жёлтую", pg.evaluate("document.documentElement.dataset.theme") == "yellow")
+    check("акцент жёлтой темы #ffd400", pg.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--ac').trim()") == "#ffd400")
+    pg.click("#sn [data-th=white]"); pg.wait_for_timeout(200)
+    check("у белой темы тёмный текст", pg.evaluate("getComputedStyle(document.body).color") == "rgb(27, 27, 27)")
+    check("тема сохраняется через бэкенд", any(x.startswith("settings_set|theme_yellow|") for x in calls(pg)) and any(x.startswith("settings_set|theme_white|") for x in calls(pg)))
+    pg.click("#sn [data-tg=accent]"); pg.click(".rb[data-v=lib]"); pg.wait_for_selector(".hero h1")
+    check("цвет под игру включён: акцент берётся от игры", pg.evaluate("document.documentElement.style.getPropertyValue('--ac')").startswith("hsl"))
+    to_set(pg); pg.click("#sn [data-tg=accent]"); pg.wait_for_timeout(200)
+    check("цвет под игру выключен: свой акцент темы", pg.evaluate("document.documentElement.style.getPropertyValue('--ac')") == "")
+    pg.click("#sn [data-ac=ffd400]"); pg.wait_for_timeout(150)
+    check("свой акцент: жёлтый поверх любой темы", pg.evaluate("document.documentElement.style.getPropertyValue('--ac')") == "#ffd400")
+    check("на жёлтом акценте тёмный текст кнопки", pg.evaluate("document.documentElement.style.getPropertyValue('--onac')") == "#111")
+    pg.fill("#cc", "#ff5d5d"); pg.wait_for_timeout(150)
+    check("палитра «свой цвет» работает", pg.evaluate("document.documentElement.style.getPropertyValue('--ac')") == "#ff5d5d" and any(x.startswith("settings_set|color_ff5d5d|") for x in calls(pg)))
+    pg.click("#sn [data-ac=auto]"); pg.wait_for_timeout(150)
+    check("«по теме» убирает свой акцент", pg.evaluate("document.documentElement.style.getPropertyValue('--ac')") == "")
+    pg.click("#sn [data-rad=l]"); pg.wait_for_timeout(150)
+    check("форма «Круглые» меняет масштаб скруглений", pg.evaluate("document.documentElement.style.getPropertyValue('--rs')") == "1.6")
+    pg.click("#sn [data-rad=s]"); pg.wait_for_timeout(150)
+    check("форма «Острые» делает углы острее", pg.evaluate("document.documentElement.style.getPropertyValue('--rs')") == "0.25")
+    pg.click("#sn [data-tg=glow]"); pg.wait_for_timeout(150)
+    check("свечение фона выключается", pg.evaluate("document.documentElement.dataset.glow") == "0")
+    check("нет JS-ошибок (темы)", not errs)
+
+    # --- фильтр библиотеки ---
+    pg, errs = open_page(); pg.wait_for_selector(".hero h1")
+    pg.click("aside [data-fk=src][data-fv=mac]"); pg.wait_for_timeout(200)
+    check("фильтр Mac: одна игра", pg.locator("#sl .sr").count() == 1 and "Counter-Strike 2" in pg.inner_text("#sl"))
+    pg.click("aside [data-fk=src][data-fv=wine]"); pg.wait_for_timeout(200)
+    check("фильтр Wine: две игры", pg.locator("#sl .sr").count() == 2)
+    pg.click("aside [data-fk=src][data-fv=all]"); pg.click("aside [data-fk=sort][data-fv=size]"); pg.wait_for_timeout(200)
+    check("сортировка по размеру: первая самая большая", pg.inner_text("#sl .sr >> nth=0").strip().endswith("ELDEN RING"))
+    check("фильтр сохраняется через бэкенд", any(x.startswith("settings_set|src_mac|") for x in calls(pg)) and any(x.startswith("settings_set|sort_size|") for x in calls(pg)))
+    check("нет JS-ошибок (фильтр)", not errs)
+
+    # --- терминал: печать по символам, курсор, живая полоса ---
+    FULL = 420
+    pg, errs = open_page(); pg.click(".rb[data-v=log]"); pg.wait_for_timeout(1000)
+    pg.evaluate("window.__logtext = 'строка\\n'.repeat(60)"); pg.wait_for_timeout(1100)
+    n = pg.evaluate("document.querySelector('#lt').textContent.length")
+    check("текст печатается постепенно (не сразу весь)", 0 < n < FULL)
+    check("белый квадрат-курсор виден", pg.is_visible("#pre .cur"))
+    pg.wait_for_function("document.querySelector('#lt').textContent.length >= %d" % FULL, timeout=20000)
+    check("в итоге напечатан весь текст", pg.evaluate("document.querySelector('#lt').textContent.length") == FULL)
+    pg, errs = open_page(); pg.evaluate("window.__live = true"); pg.click(".rb[data-v=log]"); pg.wait_for_timeout(1500)
+    lt = pg.inner_text("#lt")
+    check("в терминале живая полоса загрузки", "Скачиваю" in lt and "41%" in lt and "█" in lt)
+    pg, errs = open_page(); to_set(pg); pg.click("#sn [data-tg=typing]"); pg.click(".rb[data-v=log]"); pg.wait_for_timeout(1000)
+    pg.evaluate("window.__logtext = 'строка\\n'.repeat(60)"); pg.wait_for_timeout(1300)
+    check("печать выключена в настройках: текст сразу целиком", pg.evaluate("document.querySelector('#lt').textContent.length") == FULL)
+    check("нет JS-ошибок (терминал)", not errs)
 
     pg, errs = open_page(390, 780, "#games .sr")
     check("на телефоне сайдбар скрыт", not pg.is_visible("aside"))
