@@ -27,6 +27,10 @@ jobs:
         run: sh tests/selftest.sh build/WineDeck
       - name: Тест установки Wine (поддельный сервер, проверка sha256)
         run: sh tests/wine_install_test.sh build/WineDeck
+      - name: Тест настроек (тема, фильтр)
+        run: sh tests/settings_test.sh build/WineDeck
+      - name: Тест запуска Steam (флаги против чёрного окна)
+        run: sh tests/steam_flags_test.sh build/WineDeck
       - name: Упаковка WineDeck.app
         run: sh package.sh
       - uses: actions/upload-artifact@v4
