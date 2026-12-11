@@ -31,6 +31,13 @@ jobs:
         run: sh tests/settings_test.sh build/WineDeck
       - name: Тест запуска Steam (флаги против чёрного окна)
         run: sh tests/steam_flags_test.sh build/WineDeck
+      - name: Сборка обёртки steamwebhelper (mingw)
+        run: |
+          brew install mingw-w64
+          x86_64-w64-mingw32-gcc -O2 -s -o steamwebhelper_wrapper.exe wrapper/steamwebhelper_wrapper.c
+          file steamwebhelper_wrapper.exe
+      - name: Тест подмены steamwebhelper
+        run: sh tests/webhelper_test.sh build/WineDeck
       - name: Упаковка WineDeck.app
         run: sh package.sh
       - uses: actions/upload-artifact@v4
@@ -113,3 +120,80 @@ jobs:
           ls -l shots
       - uses: actions/upload-artifact@v4
         with: { name: screenshots, path: shots/ }
+
+  steam-screenshot:    # настоящий Steam под Wine на macOS: скриншоты окна без подмены и с подменой steamwebhelper (может не совпасть с реальным Mac: на раннере виртуальная GPU)
+    needs: build-macos
+    runs-on: macos-latest
+    continue-on-error: true
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: WineDeck-macOS }
+      - name: Установка Wine (сборка Gcenx; Homebrew-касты wine отключены с 2026-09-01)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          softwareupdate --install-rosetta --agree-to-license || true
+          REPO=Gcenx/macOS_Wine_builds
+          TAG=$(gh release list --repo $REPO --limit 1 --json tagName -q '.[0].tagName')
+          echo "Релиз: $TAG"
+          gh release view "$TAG" --repo $REPO --json assets -q '.assets[].name'
+          NAME=""
+          for kind in stable staging devel; do   # берём stable, если в релизе нет, то staging или devel
+            NAME=$(gh release view "$TAG" --repo $REPO --json assets -q '.assets[].name' | grep -E "^wine-$kind-.*-(osx64|macos-x64)\.tar\.xz$" | head -1 || true)
+            [ -n "$NAME" ] && break
+          done
+          [ -n "$NAME" ] || { echo "В релизе $TAG нет подходящего архива Wine"; exit 1; }
+          echo "Скачиваю $NAME"
+          gh release download "$TAG" --repo $REPO --pattern "$NAME"
+          DIGEST=$(gh api "repos/$REPO/releases/tags/$TAG" --jq ".assets[] | select(.name==\"$NAME\") | .digest" || true)
+          ACTUAL="sha256:$(shasum -a 256 "$NAME" | cut -d' ' -f1)"
+          echo "digest от GitHub: ${DIGEST:-нет}"; echo "посчитано:        $ACTUAL"
+          if [ -n "$DIGEST" ] && [ "$DIGEST" != "null" ] && [ "$DIGEST" != "$ACTUAL" ]; then echo "Контрольная сумма не совпала"; exit 1; fi
+          tar -xJf "$NAME"
+          APP=$(ls -d Wine*.app | head -1)
+          sudo mv "$APP" /Applications/
+          sudo xattr -dr com.apple.quarantine "/Applications/$APP"
+          WINE="/Applications/$APP/Contents/Resources/wine/bin/wine"
+          [ -x "$WINE" ] || WINE="/Applications/$APP/Contents/Resources/wine/bin/wine64"
+          echo "WINE=$WINE" >> "$GITHUB_ENV"
+          "$WINE" --version
+      - name: Установка Steam
+        env:
+          WINEDLLOVERRIDES: "mscoree,mshtml="
+        run: |
+          ditto -x -k WineDeck.zip .
+          export WINEPREFIX="$HOME/WineDeck/prefix" WINEDEBUG=-all
+          mkdir -p "$HOME/WineDeck"
+          "$WINE" wineboot -u
+          BIN="$PWD/WineDeck.app/Contents/MacOS/WineDeck"
+          "$BIN" --call 'steam_install||'
+          S="$WINEPREFIX/drive_c/Program Files (x86)/Steam/steam.exe"
+          for i in $(seq 90); do [ -f "$S" ] && break; sleep 5; done
+          ls -l "$S"
+      - name: Steam без подмены (контроль)
+        env:
+          WINEDLLOVERRIDES: "mscoree,mshtml="
+        run: |
+          BIN="$PWD/WineDeck.app/Contents/MacOS/WineDeck"; mkdir -p shots
+          echo "webhelper=0" > "$HOME/WineDeck/settings.txt"
+          "$BIN" --call 'steam_run||'
+          for i in 1 2 3 4; do sleep 60; screencapture -x "shots/1_control_$i.png" || true; done
+          "$(dirname "$WINE")/wineserver" -k || true; sleep 5
+      - name: Steam с подменой steamwebhelper
+        env:
+          WINEDLLOVERRIDES: "mscoree,mshtml="
+        run: |
+          BIN="$PWD/WineDeck.app/Contents/MacOS/WineDeck"
+          rm -f "$HOME/WineDeck/settings.txt"
+          "$BIN" --call 'fix_webhelper||'
+          "$BIN" --call 'steam_run||'
+          for i in 1 2 3 4; do sleep 60; screencapture -x "shots/2_wrapper_$i.png" || true; done
+          "$(dirname "$WINE")/wineserver" -k || true
+          cp "$HOME/WineDeck/log.txt" shots/winedeck_log.txt || true
+          cp -R "$HOME/WineDeck/prefix/drive_c/Program Files (x86)/Steam/logs" shots/steam_logs || true
+          ls -l shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: steam-screenshots, path: shots/ }
