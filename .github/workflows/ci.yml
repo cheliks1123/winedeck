@@ -210,22 +210,36 @@ jobs:
           WINEDLLOVERRIDES: "mscoree,mshtml="
         run: |
           BIN="$PWD/WineDeck.app/Contents/MacOS/WineDeck"; mkdir -p shots
+          export WINEPREFIX="$HOME/WineDeck/prefix" WINEDEBUG=-all
+          S="$WINEPREFIX/drive_c/Program Files (x86)/Steam"
+          # окно ошибки Wine ломало следующий запуск: падение пишем в лог (winedbg --auto), без окон
+          "$WINE" reg add 'HKLM\Software\Microsoft\Windows NT\CurrentVersion\AeDebug' /v Debugger /t REG_SZ /d 'winedbg --auto %ld %ld' /f || true
+          "$WINE" reg add 'HKLM\Software\Microsoft\Windows NT\CurrentVersion\AeDebug' /v Auto /t REG_SZ /d 1 /f || true
+          "$WINE" reg add 'HKCU\Software\Wine\WineDbg' /v ShowCrashDialog /t REG_DWORD /d 0 /f || true
+          "$(dirname "$WINE")/wineserver" -k || true; sleep 3
+          rm -f "$S"/logs/webhelper*.txt "$S"/logs/cef_log.txt
           echo "webhelper=0" > "$HOME/WineDeck/settings.txt"
           "$BIN" --call 'steam_run||'
           for i in 1 2 3 4; do sleep 60; screencapture -x "shots/1_control_$i.png" || true; done
+          mkdir -p shots/control_logs; cp "$S"/logs/*.txt shots/control_logs/ || true
           "$(dirname "$WINE")/wineserver" -k || true; sleep 5
+          for n in winedbg wineserver wine wine64 wine-preloader wine64-preloader; do pkill -9 -x "$n" || true; done; sleep 3
       - name: Steam с подменой steamwebhelper
         env:
           WINEDLLOVERRIDES: "mscoree,mshtml="
         run: |
           BIN="$PWD/WineDeck.app/Contents/MacOS/WineDeck"
+          export WINEPREFIX="$HOME/WineDeck/prefix"
+          S="$WINEPREFIX/drive_c/Program Files (x86)/Steam"
+          rm -f "$S"/logs/webhelper*.txt "$S"/logs/cef_log.txt
           rm -f "$HOME/WineDeck/settings.txt"
           "$BIN" --call 'fix_webhelper||'
           "$BIN" --call 'steam_run||'
           for i in 1 2 3 4; do sleep 60; screencapture -x "shots/2_wrapper_$i.png" || true; done
+          mkdir -p shots/wrapper_logs; cp "$S"/logs/*.txt shots/wrapper_logs/ || true
           "$(dirname "$WINE")/wineserver" -k || true
           cp "$HOME/WineDeck/log.txt" shots/winedeck_log.txt || true
-          cp -R "$HOME/WineDeck/prefix/drive_c/Program Files (x86)/Steam/logs" shots/steam_logs || true
+          rm -rf shots/steam_logs; cp -R "$S/logs" shots/steam_logs || true
           ls -l shots
       - uses: actions/upload-artifact@v4
         if: always()
