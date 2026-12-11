@@ -4,7 +4,7 @@ set -u
 BIN="${1:-build/WineDeck}"; H="$(mktemp -d)"
 mkdir -p "$H/WineDeck/prefix/drive_c/Program Files (x86)/Steam"
 touch "$H/WineDeck/prefix/drive_c/Program Files (x86)/Steam/steam.exe"
-printf '#!/bin/sh\necho "$@" >> "%s/args.txt"\n' "$H" > "$H/fakewine"; chmod +x "$H/fakewine"
+printf '#!/bin/sh\necho "$@" >> "%s/args.txt"\necho "$WINEPREFIX" >> "%s/pfx.txt"\n' "$H" "$H" > "$H/fakewine"; chmod +x "$H/fakewine"
 echo "$H/fakewine" > "$H/WineDeck/wine_path"
 export HOME="$H"; fail=0
 chk() { grep -q -- "$1" "$H/args.txt" 2>/dev/null && echo "PASS $2" || { echo "FAIL $2"; fail=1; }; }
@@ -16,4 +16,5 @@ chk '-applaunch 730' "игра: -applaunch 730"
 [ "$(grep -c -- '-cef-disable-gpu-compositing' "$H/args.txt")" -ge 2 ] && echo "PASS игра: флаги Steam тоже переданы" || { echo "FAIL игра: флаги Steam"; fail=1; }
 echo "gpu=1" > "$H/WineDeck/settings.txt"; : > "$H/args.txt"; "$BIN" --call 'steam_run||' >/dev/null; sleep 1
 ! grep -q -- '-cef-disable-gpu' "$H/args.txt" && echo "PASS gpu=1: без -cef-disable-gpu" || { echo "FAIL gpu=1"; fail=1; }
+grep -qx "$H/WineDeck/prefix" "$H/pfx.txt" && echo "PASS wine получает WINEPREFIX (запуск в нужном префиксе)" || { echo "FAIL wine не получил WINEPREFIX"; fail=1; }
 exit $fail

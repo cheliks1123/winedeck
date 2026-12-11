@@ -564,8 +564,8 @@ static std::string handle(const std::string& req) {
   else if (act == "steam_install")  // -f: не сохранять страницу ошибки как exe; /S: тихая установка в C:\\Program Files (x86)\\Steam
     bg("Установка Steam", "curl -fL -o '" + ROOT + "/SteamSetup.exe' https://cdn.cloudflare.steamstatic.com/client/installer/SteamSetup.exe && " + env + W + " '" + ROOT + "/SteamSetup.exe' /S ; " +
        "if [ -f '" + STEAMDIR + "/steam.exe' ]; then echo 'Steam установлен'; else echo 'ОШИБКА: steam.exe не появился, установка не удалась'; fi");
-  else if (act == "steam_run") bg("Запуск Steam", env + "cd '" + pfx + "/drive_c/Program Files (x86)/Steam' && " + W + " " + steamExe + cef);
-  else if (act == "play" && !arg.empty()) bg("Запуск игры " + arg, env + "cd '" + pfx + "/drive_c/Program Files (x86)/Steam' && " + W + " " + steamExe + cef + " -applaunch " + arg);
+  else if (act == "steam_run") bg("Запуск Steam", "cd '" + pfx + "/drive_c/Program Files (x86)/Steam' && " + env + W + " " + steamExe + cef);  // env после cd, иначе переменные (WINEPREFIX) достаются только cd, а не wine
+  else if (act == "play" && !arg.empty()) bg("Запуск игры " + arg, "cd '" + pfx + "/drive_c/Program Files (x86)/Steam' && " + env + W + " " + steamExe + cef + " -applaunch " + arg);
   else if (act == "tricks") {  // белый список, чтобы ничего лишнего не выполнилось
     std::string verbs = arg == "dx" ? "d3dx9 d3dx10 d3dx11_43 d3dcompiler_47" : arg == "vc" ? "vcrun2022" :
                         arg == "dxvk" ? "dxvk" : arg == "fonts" ? "corefonts" : "";
