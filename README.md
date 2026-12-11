@@ -22,3 +22,10 @@ Homebrew-пакеты wine (`wine-stable` и др.) отключены с 2026-0
 - `python tests/icon_test.py` — иконка приложения (iconset, .icns, подключение в package.sh)
 - CI job app-screenshots — скриншоты настоящего окна на macOS (artifact `screenshots`)
 - Иконка: `assets/icon.svg` (исходник), `assets/AppIcon.iconset`, `assets/AppIcon.icns`
+
+## Чёрное окно Steam (Wine 11 на macOS)
+Окно Steam рисует встроенный Chromium (`steamwebhelper.exe`), а mac-драйвер Wine 11 не умеет выводить Metal из дочернего процесса в окно. Лечение: WineDeck при запуске Steam подменяет `steamwebhelper.exe` обёрткой (`wrapper/steamwebhelper_wrapper.c`), которая запускает настоящий файл (`steamwebhelper_real.exe`) с `--disable-gpu --single-process`. Размер файла дополняется нулями. Обёртку собирает CI (mingw) и кладёт в `WineDeck.app/Contents/Resources`.
+- При первом запуске Steam сам скачивает `steamwebhelper.exe`: закрой Steam и запусти ещё раз.
+- После обновления Steam подмена повторяется при следующем запуске.
+- Отключить: `webhelper=0` в `~/WineDeck/settings.txt`. Лог: `~/WineDeck/log.txt`.
+- Сборка вручную: `x86_64-w64-mingw32-gcc -O2 -s -o steamwebhelper_wrapper.exe wrapper/steamwebhelper_wrapper.c` (положить рядом с `package.sh`).

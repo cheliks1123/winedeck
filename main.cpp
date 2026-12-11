@@ -118,6 +118,58 @@ static std::vector<std::string> allPrefixes() {  // основной, ~/.wine, W
   return v;
 }
 
+static std::map<std::string, std::string> readSettings();
+static std::string A0;  // argv[0], чтобы найти файлы рядом с бинарником
+static void logNote(const std::string& m) { std::ofstream(LOG, std::ios::app) << "\n=== WineDeck ===\n" << m << "\n"; }
+static const char* WRAP_MARK = "WINEDECK_WEBHELPER_WRAPPER";
+static std::string wrapperExe() {  // готовая обёртка steamwebhelper (собирается в CI и кладётся в .app)
+  if (const char* e = getenv("WINEDECK_WRAPPER")) return e;
+  fs::path d = fs::path(A0).parent_path(); std::error_code ec;
+  for (auto p : {d / "steamwebhelper_wrapper.exe", d / "../Resources/steamwebhelper_wrapper.exe", fs::path("steamwebhelper_wrapper.exe")})
+    if (fs::exists(p, ec)) return p.string();
+  return "";
+}
+static bool hasMark(const fs::path& f) {
+  std::ifstream in(f, std::ios::binary); std::string d(1 << 20, '\0');
+  in.read(&d[0], (std::streamsize)d.size()); d.resize((size_t)in.gcount());
+  return d.find(WRAP_MARK) != std::string::npos;
+}
+// Подменяет steamwebhelper.exe обёрткой (настоящий файл -> steamwebhelper_real.exe, размер дополняется нулями,
+// чтобы проверка Steam не заметила). Возвращает пояснение для лога/UI, пустая строка = нечего делать.
+static std::string wrapOne(const fs::path& web, const std::string& w) {  // подмена одного steamwebhelper.exe
+  std::error_code ec;
+  fs::path real = web.parent_path() / "steamwebhelper_real.exe";
+  bool wrapped = hasMark(web);
+  if (wrapped && fs::exists(real, ec)) return "";  // уже подменено
+  if (wrapped) return "steamwebhelper.exe уже подменён, но steamwebhelper_real.exe пропал: в Steam выбери «Проверить целостность файлов» или переустанови Steam";
+  auto sz = fs::file_size(web, ec);  // это настоящий файл (новый или после обновления Steam)
+  bool sizeOk = !ec; ec.clear();
+  fs::remove(real, ec); fs::rename(web, real, ec);
+  if (ec) return "не удалось переименовать steamwebhelper.exe: " + ec.message();
+  fs::copy_file(w, web, ec);
+  if (ec) { std::error_code e2; fs::rename(real, web, e2); return "не удалось положить обёртку: " + ec.message(); }
+  auto nsz = fs::file_size(web, ec);
+  if (sizeOk && !ec && nsz < sz) fs::resize_file(web, sz, ec);
+  return "steamwebhelper подменён обёрткой (--disable-gpu --single-process): " + web.string();
+}
+// Подменяет все steamwebhelper.exe в Steam (cef.win64, cef.win7x64...) обёрткой: настоящий файл -> steamwebhelper_real.exe,
+// размер дополняется нулями, чтобы проверка Steam не заметила. Возвращает пояснение для лога, пустая строка = нечего делать.
+static std::string ensureWebhelper(const std::string& pfx) {
+  auto st = readSettings();
+  if (st.count("webhelper") && st["webhelper"] == "0") return "";
+  std::error_code ec;
+  fs::path bin = fs::path(pfx) / "drive_c/Program Files (x86)/Steam/bin";
+  std::vector<fs::path> webs;
+  for (fs::recursive_directory_iterator it(bin, ec), end; !ec && it != end; it.increment(ec))
+    if (it->is_regular_file(ec) && it->path().filename() == "steamwebhelper.exe") webs.push_back(it->path());
+  if (webs.empty()) return "steamwebhelper.exe ещё нет: Steam скачает его при первом запуске. Закрой Steam и запусти снова, тогда окно будет исправлено";
+  std::string w = wrapperExe();
+  if (w.empty()) return "обёртка steamwebhelper_wrapper.exe не найдена (её собирает CI, см. README); окно Steam может быть чёрным";
+  std::string out;
+  for (auto& web : webs) { std::string r = wrapOne(web, w); if (!r.empty()) out += (out.empty() ? "" : "\n") + r; }
+  return out;
+}
+
 static std::string firstArg(const std::string& req) {  // ["action|arg|flags"]
   auto a = req.find('"');
   if (a == std::string::npos) return "";
@@ -336,6 +388,7 @@ static bool settingOk(const std::string& k, const std::string& v) {
   if (k == "glow") return v == "0" || v == "1";
   if (k == "accent" || k == "typing") return v == "0" || v == "1";
   if (k == "sort") return v == "name" || v == "size";
+  if (k == "webhelper") return v == "0" || v == "1";  // 0 = не подменять steamwebhelper обёрткой
   if (k == "gpu") return v == "0" || v == "1";  // 1 = Steam рисует через видеокарту, 0/нет = программная отрисовка (по умолчанию)
   if (k == "src") return v == "all" || v == "wine" || v == "mac";
   return false;
@@ -369,8 +422,7 @@ static std::string handle(const std::string& req) {
     if (it != PFXOF.end()) pfx = it->second;
     if (pfx.empty()) { bg("Запуск игры " + arg, "open 'steam://rungameid/" + arg + "'"); return "\"ok\""; }
   }
-  std::string pre;  // команда перед запуском (копирование Steam в префикс WineDeck)
-  if (act == "steam_run" || act == "play") {  // steam.exe должен существовать; иначе ищем Steam в других префиксах
+  if (act == "steam_run" || act == "play" || act == "fix_webhelper") {  // steam.exe должен существовать; иначе ищем Steam в других префиксах
     if (!steamExeIn(pfx)) {
       std::string found;
       for (auto& q : allPrefixes()) if (q != PFX && steamExeIn(q)) { found = q; break; }
@@ -381,12 +433,20 @@ static std::string handle(const std::string& req) {
         if (hasGames || act == "play") pfx = found;  // с играми не копируем (много места), запускаем на месте
         else {  // чистый Steam: переносим копией в префикс WineDeck
           pfx = PFX;
-          pre = "mkdir -p '" + PFX + "/drive_c/Program Files (x86)' && cp -R '" + src.string() + "' '" + PFX + "/drive_c/Program Files (x86)/' && echo 'Steam скопирован из " + found + "' && ";
+          fs::create_directories(fs::path(PFX) / "drive_c/Program Files (x86)", ec);
+          fs::copy(src, fs::path(PFX) / "drive_c/Program Files (x86)/Steam", fs::copy_options::recursive | fs::copy_options::skip_existing, ec);
+          if (ec) return "{\"error\":\"Не удалось скопировать Steam: " + esc(ec.message()) + "\"}";
+          logNote("Steam скопирован из " + found);
         }
       } else if (fs::exists(fs::path(HOME) / "Library/Application Support/Steam/steamapps", ec)) {
         bg("Запуск Steam", act == "play" ? "open 'steam://rungameid/" + arg + "'" : "open -a Steam"); return "\"ok\"";
       } else return "{\"error\":\"Steam не найден (нет steam.exe ни в одном префиксе). Нажми «Установить Steam» и дойди до конца установщика\"}";
     }
+  }
+  if (act == "steam_run" || act == "play" || act == "fix_webhelper") {
+    std::string note = ensureWebhelper(pfx);
+    if (!note.empty()) logNote(note);
+    if (act == "fix_webhelper") return str(note.empty() ? "уже исправлено" : note);
   }
   std::string env = "WINEPREFIX='" + pfx + "' WINEDEBUG=-all ";
   if (flags.find("msync") != std::string::npos) env += "WINEMSYNC=1 ";
@@ -504,7 +564,7 @@ static std::string handle(const std::string& req) {
   else if (act == "steam_install")  // -f: не сохранять страницу ошибки как exe; /S: тихая установка в C:\\Program Files (x86)\\Steam
     bg("Установка Steam", "curl -fL -o '" + ROOT + "/SteamSetup.exe' https://cdn.cloudflare.steamstatic.com/client/installer/SteamSetup.exe && " + env + W + " '" + ROOT + "/SteamSetup.exe' /S ; " +
        "if [ -f '" + STEAMDIR + "/steam.exe' ]; then echo 'Steam установлен'; else echo 'ОШИБКА: steam.exe не появился, установка не удалась'; fi");
-  else if (act == "steam_run") bg("Запуск Steam", pre + env + "cd '" + pfx + "/drive_c/Program Files (x86)/Steam' && " + W + " " + steamExe + cef);
+  else if (act == "steam_run") bg("Запуск Steam", env + "cd '" + pfx + "/drive_c/Program Files (x86)/Steam' && " + W + " " + steamExe + cef);
   else if (act == "play" && !arg.empty()) bg("Запуск игры " + arg, env + "cd '" + pfx + "/drive_c/Program Files (x86)/Steam' && " + W + " " + steamExe + cef + " -applaunch " + arg);
   else if (act == "tricks") {  // белый список, чтобы ничего лишнего не выполнилось
     std::string verbs = arg == "dx" ? "d3dx9 d3dx10 d3dx11_43 d3dcompiler_47" : arg == "vc" ? "vcrun2022" :
@@ -525,6 +585,7 @@ static std::string loadUi(const char* a0) {  // рядом с бинарнико
 }
 
 int main(int argc, char** argv) {
+  A0 = argv[0];
   fs::create_directories(ROOT);
   std::string ui = loadUi(argv[0]);
   if (argc > 1 && std::string(argv[1]) == "--selftest") {  // для CI: без окна

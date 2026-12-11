@@ -6,6 +6,11 @@ rm -rf "$APP" WineDeck.zip
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp build/WineDeck "$APP/Contents/MacOS/WineDeck"
 cp ui.html "$APP/Contents/Resources/ui.html"
+# обёртка steamwebhelper (чинит чёрное окно Steam): собираем, если есть mingw, иначе берём готовую рядом
+if [ ! -f steamwebhelper_wrapper.exe ] && command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
+  x86_64-w64-mingw32-gcc -O2 -s -o steamwebhelper_wrapper.exe wrapper/steamwebhelper_wrapper.c
+fi
+if [ -f steamwebhelper_wrapper.exe ]; then cp steamwebhelper_wrapper.exe "$APP/Contents/Resources/"; else echo "ВНИМАНИЕ: нет steamwebhelper_wrapper.exe, окно Steam может быть чёрным"; fi
 # иконка: на macOS пересобираем из iconset, иначе берём готовую
 if command -v iconutil >/dev/null 2>&1; then
   iconutil -c icns assets/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns" || cp assets/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
