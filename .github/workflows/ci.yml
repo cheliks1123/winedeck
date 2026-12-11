@@ -172,31 +172,39 @@ jobs:
           S="$WINEPREFIX/drive_c/Program Files (x86)/Steam/steam.exe"
           for i in $(seq 90); do [ -f "$S" ] && break; sleep 5; done
           ls -l "$S"
-      - name: Прогрев Steam (обновление клиента 32-бит, затем 64-бит; при зависании перезапускаем, пока не появится cef.win64)
-        timeout-minutes: 25
+      - name: Прогрев Steam (ждём, пока Steam сам докачает и установит 32-бит и 64-бит клиент)
+        timeout-minutes: 40
         env:
           WINEDLLOVERRIDES: "mscoree,mshtml="
         run: |
           BIN="$PWD/WineDeck.app/Contents/MacOS/WineDeck"; mkdir -p shots
           echo "webhelper=0" > "$HOME/WineDeck/settings.txt"
-          S="$HOME/WineDeck/prefix/drive_c/Program Files (x86)/Steam"
-          ok=0
-          for try in 1 2 3 4 5; do
-            echo "=== Попытка $try ==="
-            "$BIN" --call 'steam_run||'
-            for i in $(seq 36); do   # до 6 минут на попытку
-              sleep 10
-              if find "$S/bin" -path '*win64*' -name steamwebhelper.exe 2>/dev/null | grep -q .; then ok=1; break; fi
-              [ $((i % 6)) -eq 0 ] && { echo "--- $((i*10)) c, хвост bootstrap_log ---"; tail -3 "$S/logs/bootstrap_log.txt" 2>/dev/null | cut -c1-200; }
-            done
-            screencapture -x "shots/0_warmup_$try.png" || true
-            [ $ok -eq 1 ] && { sleep 30; break; }
-            "$(dirname "$WINE")/wineserver" -k || true; sleep 5
+          S="$HOME/WineDeck/prefix/drive_c/Program Files (x86)/Steam"; L="$S/logs/bootstrap_log.txt"
+          have() { find "$S/bin" -path '*win64*' -name steamwebhelper.exe 2>/dev/null | grep -q .; }
+          sig() { { stat -f '%z %m' "$L" 2>/dev/null; du -sk "$S" 2>/dev/null | cut -f1; ls "$S/package" 2>/dev/null | wc -l; } | tr '\n' ' '; }
+          ok=0; start=$(date +%s)
+          "$BIN" --call 'steam_run||'
+          last=$(sig); idle=0
+          # ждём до 35 минут; пока размер Steam или лог меняются, Steam работает и мы не трогаем его
+          while [ $(( $(date +%s) - start )) -lt 2100 ]; do
+            sleep 15
+            if have; then ok=1; break; fi
+            cur=$(sig)
+            if [ "$cur" = "$last" ]; then idle=$((idle+15)); else idle=0; last="$cur"; fi
+            if [ $idle -ge 240 ]; then   # 4 минуты без изменений: Steam завис, перезапускаем (докачка продолжится)
+              echo "--- нет прогресса 4 мин, перезапуск Steam ---"; tail -3 "$L" 2>/dev/null | cut -c1-200
+              screencapture -x "shots/0_stall_$(date +%s).png" || true
+              "$(dirname "$WINE")/wineserver" -k || true; sleep 5
+              "$BIN" --call 'steam_run||'; idle=0
+            fi
+            echo "$(( $(date +%s) - start )) c, размер Steam: $(du -sk "$S" 2>/dev/null | cut -f1) KB; $(tail -1 "$L" 2>/dev/null | cut -c1-120)"
           done
+          screencapture -x shots/0_warmup.png || true
+          [ $ok -eq 1 ] && sleep 30
           find "$S/bin" -name 'steamwebhelper*.exe' -exec ls -l {} \; || true
           echo "cef.win64 найден: $ok"
           "$(dirname "$WINE")/wineserver" -k || true; sleep 5
-          cp "$S/logs/bootstrap_log.txt" shots/warmup_bootstrap_log.txt || true
+          cp "$L" shots/warmup_bootstrap_log.txt || true
       - name: Steam без подмены (контроль)
         env:
           WINEDLLOVERRIDES: "mscoree,mshtml="
