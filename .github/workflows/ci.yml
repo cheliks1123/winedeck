@@ -34,7 +34,7 @@ jobs:
       - name: Сборка обёртки steamwebhelper (mingw)
         run: |
           brew install mingw-w64
-          x86_64-w64-mingw32-gcc -O2 -s -o steamwebhelper_wrapper.exe wrapper/steamwebhelper_wrapper.c
+          x86_64-w64-mingw32-gcc -O2 -s -mwindows -o steamwebhelper_wrapper.exe wrapper/steamwebhelper_wrapper.c
           file steamwebhelper_wrapper.exe
       - name: Тест подмены steamwebhelper
         run: sh tests/webhelper_test.sh build/WineDeck
@@ -205,42 +205,53 @@ jobs:
           echo "cef.win64 найден: $ok"
           "$(dirname "$WINE")/wineserver" -k || true; sleep 5
           cp "$L" shots/warmup_bootstrap_log.txt || true
-      - name: Steam без подмены (контроль)
+      - name: Варианты запуска Steam (ищем, что не падает steamwebhelper)
+        timeout-minutes: 45
         env:
           WINEDLLOVERRIDES: "mscoree,mshtml="
         run: |
           BIN="$PWD/WineDeck.app/Contents/MacOS/WineDeck"; mkdir -p shots
           export WINEPREFIX="$HOME/WineDeck/prefix" WINEDEBUG=-all
-          S="$WINEPREFIX/drive_c/Program Files (x86)/Steam"
-          # окно ошибки Wine ломало следующий запуск: падение пишем в лог (winedbg --auto), без окон
+          S="$WINEPREFIX/drive_c/Program Files (x86)/Steam"; WL="$HOME/WineDeck/log.txt"
           "$WINE" reg add 'HKLM\Software\Microsoft\Windows NT\CurrentVersion\AeDebug' /v Debugger /t REG_SZ /d 'winedbg --auto %ld %ld' /f || true
           "$WINE" reg add 'HKLM\Software\Microsoft\Windows NT\CurrentVersion\AeDebug' /v Auto /t REG_SZ /d 1 /f || true
           "$WINE" reg add 'HKCU\Software\Wine\WineDbg' /v ShowCrashDialog /t REG_DWORD /d 0 /f || true
-          "$(dirname "$WINE")/wineserver" -k || true; sleep 3
-          rm -f "$S"/logs/webhelper*.txt "$S"/logs/cef_log.txt
-          echo "webhelper=0" > "$HOME/WineDeck/settings.txt"
-          "$BIN" --call 'steam_run||'
-          for i in 1 2 3 4; do sleep 60; screencapture -x "shots/1_control_$i.png" || true; done
-          mkdir -p shots/control_logs; cp "$S"/logs/*.txt shots/control_logs/ || true
-          "$(dirname "$WINE")/wineserver" -k || true; sleep 5
-          for n in winedbg wineserver wine wine64 wine-preloader wine64-preloader; do pkill -9 -x "$n" || true; done; sleep 3
-      - name: Steam с подменой steamwebhelper
-        env:
-          WINEDLLOVERRIDES: "mscoree,mshtml="
-        run: |
-          BIN="$PWD/WineDeck.app/Contents/MacOS/WineDeck"
-          export WINEPREFIX="$HOME/WineDeck/prefix"
-          S="$WINEPREFIX/drive_c/Program Files (x86)/Steam"
-          rm -f "$S"/logs/webhelper*.txt "$S"/logs/cef_log.txt
-          rm -f "$HOME/WineDeck/settings.txt"
-          "$BIN" --call 'fix_webhelper||'
-          "$BIN" --call 'steam_run||'
-          for i in 1 2 3 4; do sleep 60; screencapture -x "shots/2_wrapper_$i.png" || true; done
-          mkdir -p shots/wrapper_logs; cp "$S"/logs/*.txt shots/wrapper_logs/ || true
-          "$(dirname "$WINE")/wineserver" -k || true
-          cp "$HOME/WineDeck/log.txt" shots/winedeck_log.txt || true
+          killall_wine() { "$(dirname "$WINE")/wineserver" -k || true; for n in winedbg wineserver wine wine64 wine-preloader wine64-preloader; do pkill -9 -x "$n" || true; done; sleep 4; }
+          faults() { grep -c "Unhandled page fault" "$WL" 2>/dev/null || true; }
+          : > shots/summary.txt
+          # run_variant имя нужна_ли_обёртка флаги_webflags флаги_WineDeck
+          run_variant() {
+            name="$1"; wrap="$2"; webflags="$3"; wdflags="$4"
+            echo "=== $name ==="; killall_wine
+            rm -f "$S"/logs/webhelper*.txt "$S"/logs/cef_log.txt
+            if [ "$wrap" = 1 ]; then
+              if [ -n "$webflags" ]; then echo "webflags=$webflags" > "$HOME/WineDeck/settings.txt"; else rm -f "$HOME/WineDeck/settings.txt"; fi
+              "$BIN" --call 'fix_webhelper||'
+            else echo "webhelper=0" > "$HOME/WineDeck/settings.txt"; fi
+            before=$(faults)
+            "$BIN" --call "steam_run||$wdflags"
+            sleep 100
+            after=$(faults)
+            starts=$(grep -c "Startup - webhelper launched" "$S/logs/webhelper.txt" 2>/dev/null || true)
+            paint=$(grep -c "FirstPaint" "$S/logs/webhelper.txt" 2>/dev/null || true)
+            echo "$name | падений: $((after-before)) | запусков webhelper: $starts | FirstPaint: $paint" | tee -a shots/summary.txt
+            screencapture -x "shots/v_${name}.png" || true
+            mkdir -p "shots/logs_$name"; cp "$S"/logs/*.txt "shots/logs_$name/" 2>/dev/null || true
+          }
+          # без обёртки (сначала они: обёртка остаётся на диске)
+          run_variant 1_base            0 "" ""
+          run_variant 2_avx             0 "" "avx"
+          # с обёрткой и разными флагами для steamwebhelper
+          run_variant 3_gpu_off         1 "--disable-gpu" ""
+          run_variant 4_gpu_single      1 "--disable-gpu --single-process" ""
+          run_variant 5_jitless         1 "--disable-gpu --js-flags=--jitless" ""
+          run_variant 6_jitless_single  1 "--disable-gpu --single-process --js-flags=--jitless" ""
+          run_variant 7_noflags_avx     1 "" "avx"
+          run_variant 8_jitless_avx     1 "--disable-gpu --js-flags=--jitless" "avx"
+          killall_wine
+          cp "$WL" shots/winedeck_log.txt || true
           rm -rf shots/steam_logs; cp -R "$S/logs" shots/steam_logs || true
-          ls -l shots
+          echo; cat shots/summary.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: steam-screenshots, path: shots/ }
