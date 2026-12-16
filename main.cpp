@@ -139,6 +139,8 @@ static bool hasMark(const fs::path& f) {
 static std::string wrapOne(const fs::path& web, const std::string& w) {  // подмена одного steamwebhelper.exe
   std::error_code ec;
   fs::path real = web.parent_path() / "steamwebhelper_real.exe";
+  { auto st = readSettings();  // флаги для обёртки: свои из settings.txt (webflags), иначе по умолчанию
+    std::ofstream(web.parent_path() / "steamwebhelper_flags.txt") << (st.count("webflags") ? st["webflags"] : "--disable-gpu --single-process") << "\n"; }
   bool wrapped = hasMark(web);
   if (wrapped && fs::exists(real, ec)) return "";  // уже подменено
   if (wrapped) return "steamwebhelper.exe уже подменён, но steamwebhelper_real.exe пропал: в Steam выбери «Проверить целостность файлов» или переустанови Steam";
@@ -388,6 +390,7 @@ static bool settingOk(const std::string& k, const std::string& v) {
   if (k == "glow") return v == "0" || v == "1";
   if (k == "accent" || k == "typing") return v == "0" || v == "1";
   if (k == "sort") return v == "name" || v == "size";
+  if (k == "webflags") return v.size() <= 200 && std::regex_match(v, std::regex("[A-Za-z0-9 =,._:-]*"));  // доп. флаги для steamwebhelper (пишутся в steamwebhelper_flags.txt)
   if (k == "webhelper") return v == "0" || v == "1";  // 0 = не подменять steamwebhelper обёрткой
   if (k == "gpu") return v == "0" || v == "1";  // 1 = Steam рисует через видеокарту, 0/нет = программная отрисовка (по умолчанию)
   if (k == "src") return v == "all" || v == "wine" || v == "mac";
@@ -564,8 +567,8 @@ static std::string handle(const std::string& req) {
   else if (act == "steam_install")  // -f: не сохранять страницу ошибки как exe; /S: тихая установка в C:\\Program Files (x86)\\Steam
     bg("Установка Steam", "curl -fL -o '" + ROOT + "/SteamSetup.exe' https://cdn.cloudflare.steamstatic.com/client/installer/SteamSetup.exe && " + env + W + " '" + ROOT + "/SteamSetup.exe' /S ; " +
        "if [ -f '" + STEAMDIR + "/steam.exe' ]; then echo 'Steam установлен'; else echo 'ОШИБКА: steam.exe не появился, установка не удалась'; fi");
-  else if (act == "steam_run") bg("Запуск Steam", "cd '" + pfx + "/drive_c/Program Files (x86)/Steam' && " + env + W + " " + steamExe + cef);  // env после cd, иначе переменные (WINEPREFIX) достаются только cd, а не wine
-  else if (act == "play" && !arg.empty()) bg("Запуск игры " + arg, "cd '" + pfx + "/drive_c/Program Files (x86)/Steam' && " + env + W + " " + steamExe + cef + " -applaunch " + arg);
+  else if (act == "steam_run") bg("Запуск Steam", env + W + " reg add 'HKCU\\Software\\Wine\\WineDbg' /v ShowCrashDialog /t REG_DWORD /d 0 /f >/dev/null 2>&1; " + "cd '" + pfx + "/drive_c/Program Files (x86)/Steam' && " + env + W + " " + steamExe + cef);  // env после cd, иначе переменные (WINEPREFIX) достаются только cd, а не wine
+  else if (act == "play" && !arg.empty()) bg("Запуск игры " + arg, env + W + " reg add 'HKCU\\Software\\Wine\\WineDbg' /v ShowCrashDialog /t REG_DWORD /d 0 /f >/dev/null 2>&1; " + "cd '" + pfx + "/drive_c/Program Files (x86)/Steam' && " + env + W + " " + steamExe + cef + " -applaunch " + arg);
   else if (act == "tricks") {  // белый список, чтобы ничего лишнего не выполнилось
     std::string verbs = arg == "dx" ? "d3dx9 d3dx10 d3dx11_43 d3dcompiler_47" : arg == "vc" ? "vcrun2022" :
                         arg == "dxvk" ? "dxvk" : arg == "fonts" ? "corefonts" : "";

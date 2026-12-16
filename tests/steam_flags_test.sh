@@ -17,4 +17,5 @@ chk '-applaunch 730' "игра: -applaunch 730"
 echo "gpu=1" > "$H/WineDeck/settings.txt"; : > "$H/args.txt"; "$BIN" --call 'steam_run||' >/dev/null; sleep 1
 ! grep -q -- '-cef-disable-gpu' "$H/args.txt" && echo "PASS gpu=1: без -cef-disable-gpu" || { echo "FAIL gpu=1"; fail=1; }
 grep -qx "$H/WineDeck/prefix" "$H/pfx.txt" && echo "PASS wine получает WINEPREFIX (запуск в нужном префиксе)" || { echo "FAIL wine не получил WINEPREFIX"; fail=1; }
+grep -q 'reg add HKCU\\Software\\Wine\\WineDbg /v ShowCrashDialog /t REG_DWORD /d 0' "$H/args.txt" && echo "PASS окно ошибки Wine отключено (ShowCrashDialog=0)" || { echo "FAIL ShowCrashDialog"; fail=1; }
 exit $fail

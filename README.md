@@ -28,4 +28,4 @@ Homebrew-пакеты wine (`wine-stable` и др.) отключены с 2026-0
 - При первом запуске Steam сам скачивает `steamwebhelper.exe`: закрой Steam и запусти ещё раз.
 - После обновления Steam подмена повторяется при следующем запуске.
 - Отключить: `webhelper=0` в `~/WineDeck/settings.txt`. Лог: `~/WineDeck/log.txt`.
-- Сборка вручную: `x86_64-w64-mingw32-gcc -O2 -s -o steamwebhelper_wrapper.exe wrapper/steamwebhelper_wrapper.c` (положить рядом с `package.sh`).
+- Сборка вручную: `x86_64-w64-mingw32-gcc -O2 -s -mwindows -o steamwebhelper_wrapper.exe wrapper/steamwebhelper_wrapper.c` (положить рядом с `package.sh`).

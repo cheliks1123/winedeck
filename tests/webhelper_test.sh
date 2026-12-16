@@ -28,4 +28,11 @@ head -c 7000 /dev/urandom > "$D2/steamwebhelper.exe"; head -c 3000 /dev/urandom 
 "$BIN" --call 'fix_webhelper||' >/dev/null
 grep -q WINEDECK_WEBHELPER_WRAPPER "$D/steamwebhelper.exe" && grep -q WINEDECK_WEBHELPER_WRAPPER "$D2/steamwebhelper.exe" && t ok "обе папки cef подменены" || t no "обе папки cef"
 [ "$(wc -c < "$D2/steamwebhelper.exe")" -eq 7000 ] && t ok "размер второй папки сохранён" || t no "размер второй папки"
+# флаги обёртки: по умолчанию и из settings.txt (webflags)
+rm -f "$H/WineDeck/settings.txt"; "$BIN" --call 'fix_webhelper||' >/dev/null
+[ "$(cat "$D/steamwebhelper_flags.txt")" = "--disable-gpu --single-process" ] && t ok "флаги по умолчанию записаны" || t no "флаги по умолчанию"
+echo "webflags=--disable-gpu --js-flags=--jitless" > "$H/WineDeck/settings.txt"; "$BIN" --call 'fix_webhelper||' >/dev/null
+[ "$(cat "$D/steamwebhelper_flags.txt")" = "--disable-gpu --js-flags=--jitless" ] && t ok "webflags из settings.txt записаны" || t no "webflags из settings.txt"
+echo 'webflags=--bad;rm -rf' > "$H/WineDeck/settings.txt"; "$BIN" --call 'fix_webhelper||' >/dev/null
+grep -q ';' "$D/steamwebhelper_flags.txt" && t no "опасные символы в webflags отклонены" || t ok "опасные символы в webflags отклонены"
 exit $fail
