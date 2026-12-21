@@ -6,10 +6,15 @@ UI = "file://" + str(pathlib.Path(__file__).resolve().parent.parent / "ui.html")
 MOCK = """window.__calls=[];let ws={state:'idle',got:0,total:100},inst=[];const G=[["Portal 2",620,12],["Counter-Strike 2",730,33],["ELDEN RING",1245620,50]];
 window.api=async s=>{window.__calls.push(s);const a=s.split('|')[0];
 if(a==='status')return{wine:"/x/wine",prefix:true,steam:true,winetricks:true};
-if(a==='library')return G.map(g=>({name:g[0],id:g[1],size:g[2]*1073741824,src:g[0]==="Counter-Strike 2"?"mac":"wine"}));
+if(a==='library')return G.map(g=>({name:g[0],id:g[1],size:g[2]*1073741824,src:typeof g[1]==='string'?'custom':g[0]==="Counter-Strike 2"?"mac":"wine"}));
+if(a==='custom_add'){if(window.__adderr)return{error:'Путь не найден'};G.push(['Cool Game','c1',0]);return{id:'c1'}}
+if(a==='custom_drop'){G.push(['Dropped','c2',0]);return{id:'c2'}}
+if(a==='custom_remove'){const i=G.findIndex(g=>g[1]===s.split('|')[1]);if(i>=0)G.splice(i,1);return'ok'}
+if(a==='custom_pick')return'ok';
+if(a==='custom_pick_result')return window.__pick?{path:'/Users/x/Games/pick.exe'}:{pending:true};
 if(a==='img')return s.includes('620_icon')?"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7":"";
 if(window.__fail&&a==='steam_install')return{error:'Wine не найден. Открой раздел Wine (бокал в инструментах) и установи нужную версию'};
-if(a==='settings_get')return{theme:'wine',accent:'0',typing:'1',sort:'name',src:'all',color:'auto',radius:'m',glow:'1'};
+if(a==='settings_get')return{theme:'wine',accent:'0',typing:'1',sort:'name',src:'all',color:'auto',radius:'m',glow:'1',font:'system'};
 if(a==='settings_set')return'ok';
 if(window.__live&&a==='wine_status')return{state:'downloading',msg:'',got:41,total:100,wine:'',rosetta:true};
 if(window.__waiting&&a==='wine_status')return{state:'waiting',msg:'',got:10,total:100,wine:'/x/Wine Staging.app/Contents/Resources/wine/bin/wine',rosetta:true};
@@ -166,6 +171,57 @@ with sync_playwright() as p:
     pg.click("#games .sr:has-text('ELDEN RING')"); pg.wait_for_selector(".hero h1")
     check("на телефоне игра открывается", pg.inner_text(".hero h1") == "ELDEN RING")
     check("нет JS-ошибок (телефон)", not errs)
+    # ---- свои программы, шрифты ----
+    pg, errs = open_page(); pg.wait_for_selector("#fab")
+    check("кнопка + видна в библиотеке", pg.is_visible("#fab"))
+    box = pg.eval_on_selector("#fab", "e=>{const r=e.getBoundingClientRect();return [innerWidth-r.right,innerHeight-r.bottom]}")
+    check("кнопка + в правом нижнем углу", box[0] < 60 and box[1] < 60)
+    pg.click("#fab"); check("окно добавления открылось", pg.is_visible("#md"))
+    pg.click("#ma"); pg.wait_for_timeout(100)
+    check("пустой путь не уходит в бэкенд", not [x for x in calls(pg) if x.startswith("custom_add")])
+    pg.fill("#mp", "C:\\Games\\cool.exe"); pg.fill("#mn", "Cool Game"); pg.click("#ma"); pg.wait_for_selector(".hero h1:text('Cool Game')")
+    ca = [x for x in calls(pg) if x.startswith("custom_add")]
+    hx = lambda t: t.encode().hex()
+    check("путь и имя уходят в hex", ca and ca[0].startswith("custom_add|" + hx("C:\\Games\\cool.exe") + "_" + hx("Cool Game") + "|"))
+    check("окно закрылось после добавления", not pg.is_visible("#md"))
+    check("игра со строковым id открылась", pg.inner_text(".hero h1") == "Cool Game")
+    check("у своей игры нет картинок Steam", pg.locator(".hero img").count() == 0 and pg.locator("#sl .sr:has-text('Cool Game') img").count() == 0)
+    pg.click(".play"); pg.wait_for_timeout(200)
+    check("Играть шлёт play|c1", any(x.startswith("play|c1|") for x in calls(pg)))
+    pg.click(".rb[data-v=lib]"); pg.wait_for_selector("#sl .sr:has-text('Cool Game')")
+    pg.click("#sl .sr:has-text('Cool Game')"); pg.wait_for_selector("#del")
+    pg.click("#del"); check("первое нажатие удаления только просит подтвердить", not [x for x in calls(pg) if x.startswith("custom_remove")])
+    pg.click("#del"); pg.wait_for_timeout(300)
+    check("второе нажатие удаляет запись", any(x.startswith("custom_remove|c1|") for x in calls(pg)))
+    check("после удаления в списке 3 игры", pg.locator("#sl .sr").count() == 3)
+    pg.click("#sl .sr:has-text('Portal 2')"); pg.wait_for_selector(".hero h1:text('Portal 2')")
+    check("у Steam-игры нет кнопки удаления", pg.locator("#del").count() == 0)
+    pg.click("#fab"); pg.evaluate("window.__adderr = true"); pg.fill("#mp", "/nope"); pg.click("#ma"); pg.wait_for_timeout(200)
+    check("ошибка бэкенда показана, окно осталось", pg.is_visible("#md") and "Путь не найден" in pg.inner_text("#toast"))
+    pg.evaluate("window.__adderr = false; window.__pick = true"); pg.click("#pf"); pg.wait_for_timeout(1300)
+    check("выбор файла: custom_pick и добавление выбранного пути", any(x.startswith("custom_pick|file|") for x in calls(pg)) and any(x.startswith("custom_add|" + hx("/Users/x/Games/pick.exe")) for x in calls(pg)))
+    check("фильтр «Свои» есть", pg.locator("[data-fk=src][data-fv=custom]").count() >= 1)
+    pg.click("aside [data-fk=src][data-fv=custom]"); pg.wait_for_timeout(200)
+    check("фильтр «Свои» показывает только свои", pg.locator("#sl .sr").count() == 1)
+    pg.evaluate("window.__calls.length = 0")
+    pg.evaluate("""()=>{const dt=new DataTransfer();dt.items.add(new File(['abc'],'a.exe'));window.dispatchEvent(new DragEvent('dragenter',{dataTransfer:dt,bubbles:true,cancelable:true}));window.__dz=document.querySelector('#dz').classList.contains('on');window.dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true,cancelable:true}))}""")
+    pg.wait_for_timeout(500)
+    check("при перетаскивании показывается подсказка", pg.evaluate("window.__dz") is True and not pg.is_visible("#dz"))
+    check("дроп .exe шлёт custom_drop|hex(имя)_размер_0", any(x.startswith("custom_drop|" + hx("a.exe") + "_3_0|") for x in calls(pg)))
+    pg.evaluate("window.__calls.length = 0")
+    pg.evaluate("""()=>{const dt=new DataTransfer();dt.items.add(new File(['abc'],'notes.txt'));window.dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true,cancelable:true}))}""")
+    pg.wait_for_timeout(300)
+    check("дроп .txt отклонён без запроса", not [x for x in calls(pg) if x.startswith("custom_drop")] and ".exe" in pg.inner_text("#toast"))
+    check("нет JS-ошибок (свои программы)", not errs)
+
+    pg, errs = open_page(); to_set(pg)
+    check("в настройках есть выбор шрифта (20+)", pg.locator("#sn [data-fo]").count() >= 20)
+    pg.click("#sn [data-fo=inter]"); pg.wait_for_timeout(200)
+    check("шрифт сохраняется", any(x.startswith("settings_set|font_inter|") for x in calls(pg)))
+    check("шрифт применяется ко всему приложению", "Inter" in pg.evaluate("getComputedStyle(document.body).fontFamily"))
+    pg.click("#sn [data-fo=mono]"); check("моно-шрифт попадает и в терминал", "mono" in pg.evaluate("getComputedStyle(document.querySelector('#pre')).fontFamily").lower() or "SF Mono" in pg.evaluate("getComputedStyle(document.querySelector('#pre')).fontFamily"))
+    check("карточка шрифта показана самим шрифтом", "Press Start" in pg.get_attribute("#sn [data-fo=pressstart]", "style"))
+    check("нет JS-ошибок (шрифты)", not errs)
     b.close()
 
 print("\nПровалено:", len(fails)); sys.exit(1 if fails else 0)

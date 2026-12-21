@@ -182,7 +182,9 @@ static std::string firstArg(const std::string& req) {  // ["action|arg|flags"]
 
 static void bg(const std::string& title, const std::string& cmd) {  // в фоне, вывод в лог
   fs::create_directories(ROOT);
-  std::string full = "(echo '\n=== " + title + " ===' ; " + cmd + " ; echo '--- конец ---') >> '" + LOG + "' 2>&1 &";
+  std::string t = title;  // заголовок идёт в одинарных кавычках: имя своей игры не должно их закрыть
+  for (auto& c : t) if (c == '\'' || c == '\n' || c == '\r') c = ' ';
+  std::string full = "(echo '\n=== " + t + " ===' ; " + cmd + " ; echo '--- конец ---') >> '" + LOG + "' 2>&1 &";
   system(full.c_str());
 }
 
@@ -217,6 +219,127 @@ static std::vector<std::pair<std::string, std::string>> roots() {  // все н�
   return r;
 }
 
+// ---------- свои программы и игры (~/WineDeck/custom.txt: id \t имя \t путь) ----------
+struct Custom { std::string id, name, path; };
+static const std::string CUSTOMF = ROOT + "/custom.txt";
+static std::vector<Custom> loadCustom() {
+  std::vector<Custom> v; std::ifstream f(CUSTOMF); std::string line;
+  while (std::getline(f, line)) {
+    auto a = line.find('\t'), b = a == std::string::npos ? a : line.find('\t', a + 1);
+    if (b == std::string::npos) continue;
+    v.push_back({line.substr(0, a), line.substr(a + 1, b - a - 1), line.substr(b + 1)});
+  }
+  return v;
+}
+static void saveCustom(const std::vector<Custom>& v) {
+  std::ofstream f(CUSTOMF);
+  for (auto& c : v) f << c.id << "\t" << c.name << "\t" << c.path << "\n";
+}
+static bool hexDecode(const std::string& h, std::string& out) {  // пути и имена приходят в hex, чтобы пройти проверку аргументов
+  out.clear();
+  if (h.size() % 2) return false;
+  auto d = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
+  for (size_t i = 0; i < h.size(); i += 2) {
+    int a = d(h[i]), b = d(h[i + 1]);
+    if (a < 0 || b < 0) return false;
+    out += (char)(a * 16 + b);
+  }
+  return true;
+}
+static std::string shq(const std::string& s) {  // безопасная строка для shell в одинарных кавычках
+  std::string o = "'";
+  for (char c : s) { if (c == '\'') o += "'\\''"; else o += c; }
+  return o + "'";
+}
+static std::string trimS(std::string s) {
+  const char* ws = " \t\r\n";
+  s.erase(0, s.find_first_not_of(ws));
+  size_t e = s.find_last_not_of(ws); s.erase(e == std::string::npos ? 0 : e + 1);
+  return s;
+}
+static std::string normPath(std::string s) {  // "~/x", 'C:\Games\a.exe', "/Users/.../a.exe" в кавычках -> unix-путь ("" если не вышло)
+  s = trimS(s);
+  if (s.size() >= 2 && (s.front() == '"' || s.front() == '\'') && s.back() == s.front()) s = trimS(s.substr(1, s.size() - 2));
+  if (s.rfind("file://", 0) == 0) s = s.substr(7);
+  if (s.empty() || s.find_first_of("\t\r\n") != std::string::npos) return "";
+  if (s[0] == '~' && (s.size() == 1 || s[1] == '/' || s[1] == '\\')) s = HOME + s.substr(1);
+  if (s.size() >= 3 && isalpha((unsigned char)s[0]) && s[1] == ':' && (s[2] == '\\' || s[2] == '/')) {
+    std::replace(s.begin(), s.end(), '\\', '/');
+    char dl = (char)tolower(s[0]); std::string rest = s.substr(2);
+    if (dl == 'c') s = PFX + "/drive_c" + rest;
+    else if (dl == 'z') s = rest;
+    else s = PFX + "/dosdevices/" + std::string(1, dl) + ":" + rest;
+  } else if (s.find('\\') != std::string::npos && s[0] != '/') {
+    return "";
+  }
+  if (s[0] != '/') return "";
+  while (s.size() > 1 && s.back() == '/') s.pop_back();
+  std::error_code ec;
+  return fs::exists(s, ec) ? s : "";
+}
+static std::string lowerS(std::string s) { for (auto& c : s) c = (char)tolower((unsigned char)c); return s; }
+static std::string extOf(const fs::path& p) { return lowerS(p.extension().string()); }
+static std::string pickExe(const fs::path& dir) {  // самый большой .exe в папке (до 3 уровней), без деинсталляторов и установщиков зависимостей
+  static const char* skip[] = {"unins", "crash", "redist", "setup", "vc_", "vcredist", "dxsetup", "dotnet", "uninst", "installer", "unitycrash", "updater"};
+  std::string best; uintmax_t bs = 0; std::error_code ec;
+  fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end;
+  for (; !ec && it != end; it.increment(ec)) {
+    if (it.depth() > 2) { it.disable_recursion_pending(); }
+    if (!it->is_regular_file(ec) || extOf(it->path()) != ".exe") continue;
+    std::string n = lowerS(it->path().filename().string());
+    bool bad = false;
+    for (auto k : skip) if (n.find(k) != std::string::npos) bad = true;
+    if (bad) continue;
+    auto sz = fs::file_size(it->path(), ec);
+    if (!ec && sz >= bs) { bs = sz; best = it->path().string(); }
+  }
+  return best;
+}
+static std::string addCustom(const std::string& rawPath, std::string name, std::string& err) {  // возвращает id или "" и текст ошибки
+  std::string p = normPath(rawPath);
+  if (p.empty()) { err = "Путь не найден. Нужен полный путь к .exe или папке, например /Users/имя/Games/game.exe или C:\\Games\\game.exe"; return ""; }
+  std::error_code ec;
+  std::string file = p, dirName;
+  if (fs::is_directory(p, ec)) {
+    dirName = fs::path(p).filename().string();
+    file = pickExe(p);
+    if (file.empty()) { err = "В папке не нашёл .exe. Выбери сам файл запуска"; return ""; }
+  } else {
+    std::string e = extOf(p);
+    if (e != ".exe" && e != ".bat" && e != ".cmd" && e != ".msi" && e != ".lnk") { err = "Поддерживаются .exe, .bat, .cmd, .msi, .lnk или папка с игрой"; return ""; }
+  }
+  name = trimS(name);
+  if (name.empty()) name = dirName.empty() ? fs::path(file).stem().string() : dirName;
+  for (auto& c : name) if (c == '\t' || c == '\r' || c == '\n') c = ' ';
+  if (name.size() > 80) name.resize(80);
+  auto v = loadCustom();
+  for (auto& c : v) if (c.path == file) return c.id;  // уже есть
+  int mx = 0;
+  for (auto& c : v) mx = std::max(mx, atoi(c.id.c_str() + 1));
+  std::string id = "c" + std::to_string(mx + 1);
+  v.push_back({id, name, file});
+  saveCustom(v);
+  return id;
+}
+static std::string findDropped(const std::string& name, long long size, bool isDir) {  // WKWebView при дропе не отдаёт путь: ищем файл через Spotlight
+  if (name.empty() || name.find('/') != std::string::npos) return "";
+  const char* md = getenv("WINEDECK_MDFIND");
+  FILE* pp = popen(((md ? std::string(md) : std::string("mdfind")) + " -name " + shq(name) + " 2>/dev/null | head -300").c_str(), "r");
+  if (!pp) return "";
+  std::string best; fs::file_time_type bt{}; char buf[4096]; std::error_code ec;
+  while (fgets(buf, sizeof buf, pp)) {
+    std::string l = buf;
+    while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
+    if (l.empty() || l.find("/.Trash/") != std::string::npos || fs::path(l).filename().string() != name) continue;
+    if (fs::is_directory(l, ec) != isDir || (!isDir && !fs::is_regular_file(l, ec))) continue;
+    if (!isDir && size > 0 && (long long)fs::file_size(l, ec) != size) continue;
+    auto t = fs::last_write_time(l, ec);
+    if (best.empty() || t > bt) { best = l; bt = t; }
+  }
+  pclose(pp);
+  return best;
+}
+
 static std::string library() {
   std::string out = "[";
   std::set<std::string> seen;
@@ -249,6 +372,10 @@ static std::string library() {
       }
       ec.clear();
     }
+  }
+  for (auto& c : loadCustom()) {  // свои программы: id строкой "c1", "c2"...
+    if (out.size() > 1) out += ",";
+    out += "{\"id\":" + str(c.id) + ",\"name\":" + str(c.name) + ",\"size\":0,\"src\":\"custom\"}";
   }
   return out + "]";
 }
@@ -393,7 +520,8 @@ static bool settingOk(const std::string& k, const std::string& v) {
   if (k == "webflags") return v.size() <= 200 && std::regex_match(v, std::regex("[A-Za-z0-9 =,._:-]*"));  // доп. флаги для steamwebhelper (пишутся в steamwebhelper_flags.txt)
   if (k == "webhelper") return v == "0" || v == "1";  // 0 = не подменять steamwebhelper обёрткой
   if (k == "gpu") return v == "0" || v == "1";  // 1 = Steam рисует через видеокарту, 0/нет = программная отрисовка (по умолчанию)
-  if (k == "src") return v == "all" || v == "wine" || v == "mac";
+  if (k == "src") return v == "all" || v == "wine" || v == "mac" || v == "custom";
+  if (k == "font") return std::regex_match(v, std::regex("[a-z]{2,20}"));
   return false;
 }
 static std::map<std::string, std::string> readSettings() {
@@ -419,13 +547,14 @@ static std::string handle(const std::string& req) {
 
   std::string wine = findWine();
   std::string pfx = PFX;
-  if (act == "play") {  // игра может лежать в другом префиксе (Whisky, CrossOver, ~/.wine) или в нативном Steam
+  bool custom = act == "play" && std::regex_match(arg, std::regex("c[0-9]+"));  // свой запуск: не Steam, appid у Steam только цифры
+  if (act == "play" && !custom) {  // игра может лежать в другом префиксе (Whisky, CrossOver, ~/.wine) или в нативном Steam
     if (PFXOF.empty()) library();
     auto it = PFXOF.find(arg);
     if (it != PFXOF.end()) pfx = it->second;
     if (pfx.empty()) { bg("Запуск игры " + arg, "open 'steam://rungameid/" + arg + "'"); return "\"ok\""; }
   }
-  if (act == "steam_run" || act == "play" || act == "fix_webhelper") {  // steam.exe должен существовать; иначе ищем Steam в других префиксах
+  if (act == "steam_run" || (act == "play" && !custom) || act == "fix_webhelper") {  // steam.exe должен существовать; иначе ищем Steam в других префиксах
     if (!steamExeIn(pfx)) {
       std::string found;
       for (auto& q : allPrefixes()) if (q != PFX && steamExeIn(q)) { found = q; break; }
@@ -446,12 +575,12 @@ static std::string handle(const std::string& req) {
       } else return "{\"error\":\"Steam не найден (нет steam.exe ни в одном префиксе). Нажми «Установить Steam» и дойди до конца установщика\"}";
     }
   }
-  if (act == "steam_run" || act == "play" || act == "fix_webhelper") {
+  if (act == "steam_run" || (act == "play" && !custom) || act == "fix_webhelper") {
     std::string note = ensureWebhelper(pfx);
     if (!note.empty()) logNote(note);
     if (act == "fix_webhelper") return str(note.empty() ? "уже исправлено" : note);
   }
-  std::string env = "WINEPREFIX='" + pfx + "' WINEDEBUG=-all ";
+  std::string env = "WINEPREFIX='" + pfx + "' WINEDEBUG=" + (act == "play" ? "fixme-all" : "-all") + " ";  // у игр оставляем err: в log.txt, чтобы было видно причину вылета
   if (flags.find("msync") != std::string::npos) env += "WINEMSYNC=1 ";
   if (flags.find("esync") != std::string::npos) env += "WINEESYNC=1 ";
   if (flags.find("avx") != std::string::npos) env += "ROSETTA_ADVERTISE_AVX=1 ";
@@ -475,6 +604,44 @@ static std::string handle(const std::string& req) {
     std::streamoff sz = f.tellg(), from = sz > 20000 ? sz - 20000 : 0;
     f.seekg(from); std::stringstream ss; ss << f.rdbuf();
     return str(ss.str());
+  }
+  if (act == "custom_remove") {
+    auto v = loadCustom(); size_t n = v.size();
+    v.erase(std::remove_if(v.begin(), v.end(), [&](const Custom& c) { return c.id == arg; }), v.end());
+    if (v.size() == n) return "{\"error\":\"Такой записи нет\"}";
+    saveCustom(v);
+    return "\"ok\"";
+  }
+  if (act == "custom_add" || act == "custom_drop") {  // arg: hex(путь)_hex(имя)  |  hex(имя)_размер_папка(0/1)
+    std::vector<std::string> a; std::stringstream ss(arg); std::string t;
+    while (std::getline(ss, t, '_')) a.push_back(t);
+    if (arg.size() && arg.back() == '_') a.push_back("");
+    std::string err, path, name;
+    if (act == "custom_add") {
+      if (a.empty() || !hexDecode(a[0], path) || (a.size() > 1 && !hexDecode(a[1], name))) return "{\"error\":\"Не получилось прочитать путь\"}";
+    } else {
+      if (a.size() != 3 || !hexDecode(a[0], name) || !std::regex_match(a[1], std::regex("[0-9]{1,15}")) || (a[2] != "0" && a[2] != "1")) return "{\"error\":\"Не получилось прочитать файл\"}";
+      path = findDropped(name, atoll(a[1].c_str()), a[2] == "1");
+      if (path.empty()) return "{\"error\":\"Не нашёл, где лежит этот файл (Spotlight не видит его). Нажми + и выбери файл или вставь путь\"}";
+      name.clear();
+    }
+    std::string id = addCustom(path, name, err);
+    if (id.empty()) return "{\"error\":" + str(err) + "}";
+    return "{\"id\":" + str(id) + "}";
+  }
+  if (act == "custom_pick") {  // системное окно выбора файла/папки; ответ приходит позже через custom_pick_result
+    if (arg != "file" && arg != "dir") return "{\"error\":\"bad args\"}";
+    std::string cmd = std::string("rm -f ") + shq(ROOT + "/pick.txt") + " " + shq(ROOT + "/pick.tmp") + "; ( p=$(osascript -e 'POSIX path of (choose " + (arg == "dir" ? "folder" : "file") + ")' 2>/dev/null); printf %s \"$p\" > " +
+                      shq(ROOT + "/pick.tmp") + "; mv " + shq(ROOT + "/pick.tmp") + " " + shq(ROOT + "/pick.txt") + " ) >/dev/null 2>&1 &";
+    system(cmd.c_str());
+    return "\"ok\"";
+  }
+  if (act == "custom_pick_result") {
+    std::ifstream f(ROOT + "/pick.txt");
+    if (!f) return "{\"pending\":true}";
+    std::string p; std::getline(f, p); f.close();
+    std::remove((ROOT + "/pick.txt").c_str());
+    return "{\"path\":" + str(p) + "}";
   }
   if (act == "settings_get") {
     std::string o = "{"; bool first = true;
@@ -568,7 +735,21 @@ static std::string handle(const std::string& req) {
     bg("Установка Steam", "curl -fL -o '" + ROOT + "/SteamSetup.exe' https://cdn.cloudflare.steamstatic.com/client/installer/SteamSetup.exe && " + env + W + " '" + ROOT + "/SteamSetup.exe' /S ; " +
        "if [ -f '" + STEAMDIR + "/steam.exe' ]; then echo 'Steam установлен'; else echo 'ОШИБКА: steam.exe не появился, установка не удалась'; fi");
   else if (act == "steam_run") bg("Запуск Steam", env + W + " reg add 'HKCU\\Software\\Wine\\WineDbg' /v ShowCrashDialog /t REG_DWORD /d 0 /f >/dev/null 2>&1; " + "cd '" + pfx + "/drive_c/Program Files (x86)/Steam' && " + env + W + " " + steamExe + cef);  // env после cd, иначе переменные (WINEPREFIX) достаются только cd, а не wine
-  else if (act == "play" && !arg.empty()) bg("Запуск игры " + arg, env + W + " reg add 'HKCU\\Software\\Wine\\WineDbg' /v ShowCrashDialog /t REG_DWORD /d 0 /f >/dev/null 2>&1; " + "cd '" + pfx + "/drive_c/Program Files (x86)/Steam' && " + env + W + " " + steamExe + cef + " -applaunch " + arg);
+  else if (custom) {
+    Custom cu; bool found = false;
+    for (auto& c : loadCustom()) if (c.id == arg) { cu = c; found = true; }
+    std::error_code ec;
+    if (!found) return "{\"error\":\"Такой записи нет\"}";
+    if (!fs::exists(cu.path, ec)) return "{\"error\":\"Файл не найден: " + esc(cu.path) + ". Удали запись и добавь заново\"}";
+    std::string e = extOf(cu.path), tgt = shq(cu.path);
+    std::string run = e == ".msi" ? W + " msiexec /i " + tgt : e == ".bat" || e == ".cmd" ? W + " cmd /c " + tgt : e == ".lnk" ? W + " start /unix " + tgt : W + " " + tgt;
+    bg("Запуск " + cu.name, env + W + " reg add 'HKCU\\Software\\Wine\\WineDbg' /v ShowCrashDialog /t REG_DWORD /d 0 /f >/dev/null 2>&1; cd " + shq(fs::path(cu.path).parent_path().string()) + " && " + env + run);
+  }
+  else if (act == "play" && !arg.empty()) {
+    bool running = getenv("WINEDECK_STEAM_RUNNING") ? std::string(getenv("WINEDECK_STEAM_RUNNING")) == "1" : system("pgrep -f 'steam[.]exe' >/dev/null 2>&1") == 0;
+    // флаги CEF (-cef-disable-gpu...) нужны только при старте самого Steam; игре они не нужны, а если Steam уже запущен, они лишние
+    bg("Запуск игры " + arg, env + W + " reg add 'HKCU\\Software\\Wine\\WineDbg' /v ShowCrashDialog /t REG_DWORD /d 0 /f >/dev/null 2>&1; " + "cd '" + pfx + "/drive_c/Program Files (x86)/Steam' && " + env + W + " " + steamExe + (running ? "" : cef) + " -applaunch " + arg);
+  }
   else if (act == "tricks") {  // белый список, чтобы ничего лишнего не выполнилось
     std::string verbs = arg == "dx" ? "d3dx9 d3dx10 d3dx11_43 d3dcompiler_47" : arg == "vc" ? "vcrun2022" :
                         arg == "dxvk" ? "dxvk" : arg == "fonts" ? "corefonts" : "";

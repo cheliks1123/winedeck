@@ -31,6 +31,8 @@ jobs:
         run: sh tests/settings_test.sh build/WineDeck
       - name: Тест запуска Steam (флаги против чёрного окна)
         run: sh tests/steam_flags_test.sh build/WineDeck
+      - name: Тест своих программ (добавление, запуск, удаление, дроп)
+        run: sh tests/custom_test.sh build/WineDeck
       - name: Сборка обёртки steamwebhelper (mingw)
         run: |
           brew install mingw-w64

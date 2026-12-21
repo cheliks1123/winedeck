@@ -16,12 +16,17 @@ Homebrew-пакеты wine (`wine-stable` и др.) отключены с 2026-0
 
 ## Тесты и CI (.github/workflows/ci.yml)
 - `python tests/ui_test.py` — интерфейс в Chromium (нужен `pip install playwright && playwright install chromium`)
+- `sh tests/custom_test.sh build/WineDeck` — свои программы на поддельном wine
 - `sh tests/selftest.sh build/WineDeck` — поиск игр на фейковой папке, без окна
 - GitHub Actions: ui-tests (Linux), build-macos (сборка + самотест + WineDeck.app в artifacts), wine-smoke (установка Wine и wineboot, может падать)
 - `sh tests/wine_install_test.sh build/WineDeck` — установка Wine на поддельном сервере (sha256, ошибки, выбор, удаление)
 - `python tests/icon_test.py` — иконка приложения (iconset, .icns, подключение в package.sh)
 - CI job app-screenshots — скриншоты настоящего окна на macOS (artifact `screenshots`)
 - Иконка: `assets/icon.svg` (исходник), `assets/AppIcon.iconset`, `assets/AppIcon.icns`
+
+## Свои программы и игры
+Кнопка «+» в правом нижнем углу, либо перетащи `.exe`/`.bat`/`.msi`/`.lnk` или папку с игрой прямо в окно. Можно выбрать файл или папку системным окном либо вставить путь (`/Users/имя/Games/game.exe` или `C:\Games\game.exe`). Список хранится в `~/WineDeck/custom.txt`, в библиотеке такие записи помечены фильтром «Свои». Файлы при удалении записи не трогаются.
+Шрифт интерфейса выбирается в Инструменты → Вид → Шрифт (веб-шрифты подгружаются из Google Fonts, без сети будет запасной системный).
 
 ## Чёрное окно Steam (Wine 11 на macOS)
 Окно Steam рисует встроенный Chromium (`steamwebhelper.exe`), а mac-драйвер Wine 11 не умеет выводить Metal из дочернего процесса в окно. Лечение: WineDeck при запуске Steam подменяет `steamwebhelper.exe` обёрткой (`wrapper/steamwebhelper_wrapper.c`), которая запускает настоящий файл (`steamwebhelper_real.exe`) с `--disable-gpu --single-process`. Размер файла дополняется нулями. Обёртку собирает CI (mingw) и кладёт в `WineDeck.app/Contents/Resources`.
