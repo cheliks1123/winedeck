@@ -117,6 +117,11 @@ jobs:
           cat probe/probe_result.txt || true
           tail -20 "$HOME/WineDeck/log.txt" || true
           grep -q CORE_OK probe/probe_result.txt && echo "PASS запуск через Swing: свой exe отработал в своей папке"
+      - name: Итог пробы в аннотации (читается через API и в интерфейсе запуска)
+        if: always()
+        run: |
+          T=$(grep -E "INFO|PASS|FAIL|CORE_" probe/probe_result.txt 2>/dev/null | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          echo "::notice title=Результат probe.exe под Wine::$T"
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: probe-result, path: "probe/probe_result.txt" }
