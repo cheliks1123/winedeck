@@ -1,7 +1,7 @@
 #!/bin/sh
 # Запуск собранного бинарника в режиме --selftest на фейковой домашней папке
 set -eu
-BIN="${1:-build/Orbit}"
+BIN="${1:-build/Nyx}"
 FAKE="$(mktemp -d)"
 sh "$(dirname "$0")/make_fixture.sh" "$FAKE"
 OUT="$(HOME="$FAKE" "$BIN" --selftest)"

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Проверка подмены steamwebhelper.exe обёрткой (на поддельных файлах)
 set -u
-BIN="${1:-build/Orbit}"; H="$(mktemp -d)"; fail=0
+BIN="${1:-build/Nyx}"; H="$(mktemp -d)"; fail=0
 S="$H/WineDeck/prefix/drive_c/Program Files (x86)/Steam"; D="$S/bin/cef/cef.win64"
 mkdir -p "$D"; touch "$S/steam.exe"
 head -c 50000 /dev/urandom > "$D/steamwebhelper.exe"; ORIG=$(cksum < "$D/steamwebhelper.exe")

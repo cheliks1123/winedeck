@@ -1,7 +1,7 @@
 #!/bin/sh
 # Свои программы: добавление (hex-аргументы), список, запуск на поддельном wine, удаление, дроп через поддельный mdfind
 set -u
-BIN="${1:-build/Orbit}"; H="$(mktemp -d)"; fail=0
+BIN="${1:-build/Nyx}"; H="$(mktemp -d)"; fail=0
 ok() { echo "PASS $1"; }; bad() { echo "FAIL $1"; fail=1; }
 hex() { printf %s "$1" | od -An -tx1 | tr -d ' \n'; }
 mkdir -p "$H/WineDeck/prefix/drive_c/Games/Cool Game/bin" "$H/Games/it's mine"

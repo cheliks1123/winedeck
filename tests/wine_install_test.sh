@@ -1,8 +1,8 @@
 #!/bin/sh
 # Проверка установки Wine из WineDeck на поддельном «GitHub»: локальный сервер с архивом-пустышкой.
-# Запуск: sh tests/wine_install_test.sh build/Orbit
+# Запуск: sh tests/wine_install_test.sh build/Nyx
 set -u
-BIN="${1:-build/Orbit}"
+BIN="${1:-build/Nyx}"
 T="$(mktemp -d)"; H="$T/home"; mkdir -p "$H" "$T/srv" "$T/pkg/Wine Staging.app/Contents/Resources/wine/bin"
 printf '#!/bin/sh\necho wine-11.99-fake\n' > "$T/pkg/Wine Staging.app/Contents/Resources/wine/bin/wine"
 chmod +x "$T/pkg/Wine Staging.app/Contents/Resources/wine/bin/wine"

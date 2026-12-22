@@ -1,7 +1,7 @@
 #!/bin/sh
 # Проверка: Steam запускается с флагами против чёрного окна (на поддельном wine, который пишет свои аргументы в файл)
 set -u
-BIN="${1:-build/Orbit}"; H="$(mktemp -d)"
+BIN="${1:-build/Nyx}"; H="$(mktemp -d)"
 mkdir -p "$H/WineDeck/prefix/drive_c/Program Files (x86)/Steam"
 touch "$H/WineDeck/prefix/drive_c/Program Files (x86)/Steam/steam.exe"
 printf '#!/bin/sh\necho "$@" >> "%s/args.txt"\necho "$WINEPREFIX" >> "%s/pfx.txt"\n' "$H" "$H" > "$H/fakewine"; chmod +x "$H/fakewine"
