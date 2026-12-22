@@ -22,7 +22,7 @@ jobs:
       - run: python tests/icon_test.py
 
   build-macos:         # сборка на настоящем macOS (WKWebView), самотест, упаковка .app
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - name: Кеш исходников webview
@@ -79,7 +79,7 @@ jobs:
 
   wine-smoke:          # установка настоящего Wine и создание префикса; может падать, это не блокирует остальное
     needs: build-macos
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     continue-on-error: true
     timeout-minutes: 25
     steps:
@@ -125,7 +125,7 @@ jobs:
 
   app-screenshots:     # настоящее окно WineDeck на macOS: скриншоты экранов (если экран не отдаётся, снимки будут чёрными)
     needs: build-macos
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     continue-on-error: true
     timeout-minutes: 15
     steps:
@@ -152,7 +152,7 @@ jobs:
 
   steam-screenshot:    # настоящий Steam под Wine на macOS: скриншоты окна без подмены и с подменой steamwebhelper (может не совпасть с реальным Mac: на раннере виртуальная GPU)
     needs: build-macos
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     continue-on-error: true
     timeout-minutes: 70
     steps:
