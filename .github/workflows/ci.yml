@@ -24,26 +24,26 @@ jobs:
           cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
           cmake --build build -j4
       - name: Самотест (поиск игр на фейковой домашней папке)
-        run: sh tests/selftest.sh build/WineDeck
+        run: sh tests/selftest.sh build/Orbit
       - name: Тест установки Wine (поддельный сервер, проверка sha256)
-        run: sh tests/wine_install_test.sh build/WineDeck
+        run: sh tests/wine_install_test.sh build/Orbit
       - name: Тест настроек (тема, фильтр)
-        run: sh tests/settings_test.sh build/WineDeck
+        run: sh tests/settings_test.sh build/Orbit
       - name: Тест запуска Steam (флаги против чёрного окна)
-        run: sh tests/steam_flags_test.sh build/WineDeck
+        run: sh tests/steam_flags_test.sh build/Orbit
       - name: Тест своих программ (добавление, запуск, удаление, дроп)
-        run: sh tests/custom_test.sh build/WineDeck
+        run: sh tests/custom_test.sh build/Orbit
       - name: Сборка обёртки steamwebhelper (mingw)
         run: |
           brew install mingw-w64
           x86_64-w64-mingw32-gcc -O2 -s -mwindows -o steamwebhelper_wrapper.exe wrapper/steamwebhelper_wrapper.c
           file steamwebhelper_wrapper.exe
       - name: Тест подмены steamwebhelper
-        run: sh tests/webhelper_test.sh build/WineDeck
-      - name: Упаковка WineDeck.app
+        run: sh tests/webhelper_test.sh build/Orbit
+      - name: Упаковка Orbit.app
         run: sh package.sh
       - uses: actions/upload-artifact@v4
-        with: { name: WineDeck-macOS, path: WineDeck.zip }
+        with: { name: Orbit-macOS, path: Orbit.zip }
 
   wine-smoke:          # установка настоящего Wine и создание префикса; может падать, это не блокирует остальное
     needs: build-macos
@@ -53,7 +53,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: WineDeck-macOS }
+        with: { name: Orbit-macOS }
       - name: Установка Wine (сборка Gcenx; Homebrew-касты wine отключены с 2026-09-01)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -85,8 +85,8 @@ jobs:
           "$WINE" --version
       - name: WineDeck видит Wine
         run: |
-          ditto -x -k WineDeck.zip .
-          EXPECT_WINE="/Applications/Wine" sh tests/selftest.sh WineDeck.app/Contents/MacOS/WineDeck
+          ditto -x -k Orbit.zip .
+          EXPECT_WINE="/Applications/Wine" sh tests/selftest.sh Orbit.app/Contents/MacOS/Orbit
       - name: Создание префикса (wineboot)
         env:
           WINEDLLOVERRIDES: "mscoree,mshtml="   # без окон с предложением поставить Mono и Gecko
@@ -104,19 +104,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: WineDeck-macOS }
+        with: { name: Orbit-macOS }
       - name: Скриншоты окна
         run: |
-          ditto -x -k WineDeck.zip .
+          ditto -x -k Orbit.zip .
           FAKE="$RUNNER_TEMP/home"; mkdir -p "$FAKE"
           sh tests/make_fixture.sh "$FAKE"
           cp tests/fixtures/wine_releases.json "$FAKE/WineDeck/wine_releases.json"
           mkdir -p shots
           for v in lib tools wine log; do
-            open -n --env WINEDECK_HOME="$FAKE" --env WINEDECK_START_VIEW="$v" "$PWD/WineDeck.app"
+            open -n --env WINEDECK_HOME="$FAKE" --env WINEDECK_START_VIEW="$v" "$PWD/Orbit.app"
             sleep 14
             screencapture -x "shots/$v.png" || true
-            pkill -x WineDeck || true
+            pkill -x Orbit || true
             sleep 2
           done
           ls -l shots
@@ -131,7 +131,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: WineDeck-macOS }
+        with: { name: Orbit-macOS }
       - name: Установка Wine (сборка Gcenx; Homebrew-касты wine отключены с 2026-09-01)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -165,11 +165,11 @@ jobs:
         env:
           WINEDLLOVERRIDES: "mscoree,mshtml="
         run: |
-          ditto -x -k WineDeck.zip .
+          ditto -x -k Orbit.zip .
           export WINEPREFIX="$HOME/WineDeck/prefix" WINEDEBUG=-all
           mkdir -p "$HOME/WineDeck"
           "$WINE" wineboot -u
-          BIN="$PWD/WineDeck.app/Contents/MacOS/WineDeck"
+          BIN="$PWD/Orbit.app/Contents/MacOS/Orbit"
           "$BIN" --call 'steam_install||'
           S="$WINEPREFIX/drive_c/Program Files (x86)/Steam/steam.exe"
           for i in $(seq 90); do [ -f "$S" ] && break; sleep 5; done
@@ -179,7 +179,7 @@ jobs:
         env:
           WINEDLLOVERRIDES: "mscoree,mshtml="
         run: |
-          BIN="$PWD/WineDeck.app/Contents/MacOS/WineDeck"; mkdir -p shots
+          BIN="$PWD/Orbit.app/Contents/MacOS/Orbit"; mkdir -p shots
           echo "webhelper=0" > "$HOME/WineDeck/settings.txt"
           S="$HOME/WineDeck/prefix/drive_c/Program Files (x86)/Steam"; L="$S/logs/bootstrap_log.txt"
           have() { find "$S/bin" -path '*win64*' -name steamwebhelper.exe 2>/dev/null | grep -q .; }
@@ -212,7 +212,7 @@ jobs:
         env:
           WINEDLLOVERRIDES: "mscoree,mshtml="
         run: |
-          BIN="$PWD/WineDeck.app/Contents/MacOS/WineDeck"; mkdir -p shots
+          BIN="$PWD/Orbit.app/Contents/MacOS/Orbit"; mkdir -p shots
           export WINEPREFIX="$HOME/WineDeck/prefix" WINEDEBUG=-all
           S="$WINEPREFIX/drive_c/Program Files (x86)/Steam"; WL="$HOME/WineDeck/log.txt"
           "$WINE" reg add 'HKLM\Software\Microsoft\Windows NT\CurrentVersion\AeDebug' /v Debugger /t REG_SZ /d 'winedbg --auto %ld %ld' /f || true

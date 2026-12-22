@@ -1,10 +1,10 @@
 #!/bin/sh
-# Собирает WineDeck.app (нужно после cmake-сборки в ./build) и zip с ним. Только macOS.
+# Собирает Orbit.app (нужно после cmake-сборки в ./build) и zip с ним. Только macOS.
 set -eu
-APP=WineDeck.app
-rm -rf "$APP" WineDeck.zip
+APP=Orbit.app
+rm -rf "$APP" Orbit.zip
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp build/WineDeck "$APP/Contents/MacOS/WineDeck"
+cp build/Orbit "$APP/Contents/MacOS/Orbit"
 cp ui.html "$APP/Contents/Resources/ui.html"
 # обёртка steamwebhelper (чинит чёрное окно Steam): собираем, если есть mingw, иначе берём готовую рядом
 if [ ! -f steamwebhelper_wrapper.exe ] && command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
@@ -21,10 +21,10 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleName</key><string>WineDeck</string>
-<key>CFBundleDisplayName</key><string>WineDeck</string>
-<key>CFBundleIdentifier</key><string>dev.winedeck.app</string>
-<key>CFBundleExecutable</key><string>WineDeck</string>
+<key>CFBundleName</key><string>Orbit</string>
+<key>CFBundleDisplayName</key><string>Orbit</string>
+<key>CFBundleIdentifier</key><string>dev.orbit.app</string>
+<key>CFBundleExecutable</key><string>Orbit</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string>
@@ -36,5 +36,5 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 PLIST
 [ -s "$APP/Contents/Resources/AppIcon.icns" ] || { echo "нет иконки в .app"; exit 1; }
 codesign --force --deep -s - "$APP"   # ad-hoc подпись, чтобы M-чипы вообще запускали бинарник
-ditto -c -k --keepParent "$APP" WineDeck.zip
-echo "Готово: WineDeck.zip"
+ditto -c -k --keepParent "$APP" Orbit.zip
+echo "Готово: Orbit.zip"

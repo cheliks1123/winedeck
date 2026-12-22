@@ -1,4 +1,5 @@
-# WineDeck
+# Orbit
+МакОС-приложение для запуска Steam и Windows-программ через Wine. Данные лежат в `~/WineDeck` (имя папки осталось прежним, чтобы не потерять префикс и Steam).
 Mac-интерфейс для Wine + Steam (C++ / WebView). Сам находит установленные игры (основной префикс, ~/.wine, Whisky, CrossOver, доп. диски, нативный Steam).
 
 ## Wine
@@ -12,14 +13,14 @@ Homebrew-пакеты wine (`wine-stable` и др.) отключены с 2026-0
 Свой путь к Wine: впиши в `~/WineDeck/wine_path`. Для DirectX и т.п. нужен `brew install winetricks`.
 
 ## Сборка
-`brew install cmake` и `./build.sh`, затем `./build/WineDeck`. Или `sh package.sh` для WineDeck.app.
+`brew install cmake` и `./build.sh`, затем `./build/Orbit`. Или `sh package.sh` для Orbit.app.
 
 ## Тесты и CI (.github/workflows/ci.yml)
 - `python tests/ui_test.py` — интерфейс в Chromium (нужен `pip install playwright && playwright install chromium`)
-- `sh tests/custom_test.sh build/WineDeck` — свои программы на поддельном wine
-- `sh tests/selftest.sh build/WineDeck` — поиск игр на фейковой папке, без окна
-- GitHub Actions: ui-tests (Linux), build-macos (сборка + самотест + WineDeck.app в artifacts), wine-smoke (установка Wine и wineboot, может падать)
-- `sh tests/wine_install_test.sh build/WineDeck` — установка Wine на поддельном сервере (sha256, ошибки, выбор, удаление)
+- `sh tests/custom_test.sh build/Orbit` — свои программы на поддельном wine
+- `sh tests/selftest.sh build/Orbit` — поиск игр на фейковой папке, без окна
+- GitHub Actions: ui-tests (Linux), build-macos (сборка + самотест + Orbit.app в artifacts), wine-smoke (установка Wine и wineboot, может падать)
+- `sh tests/wine_install_test.sh build/Orbit` — установка Wine на поддельном сервере (sha256, ошибки, выбор, удаление)
 - `python tests/icon_test.py` — иконка приложения (iconset, .icns, подключение в package.sh)
 - CI job app-screenshots — скриншоты настоящего окна на macOS (artifact `screenshots`)
 - Иконка: `assets/icon.svg` (исходник), `assets/AppIcon.iconset`, `assets/AppIcon.icns`
@@ -29,7 +30,7 @@ Homebrew-пакеты wine (`wine-stable` и др.) отключены с 2026-0
 Шрифт интерфейса выбирается в Инструменты → Вид → Шрифт (веб-шрифты подгружаются из Google Fonts, без сети будет запасной системный).
 
 ## Чёрное окно Steam (Wine 11 на macOS)
-Окно Steam рисует встроенный Chromium (`steamwebhelper.exe`), а mac-драйвер Wine 11 не умеет выводить Metal из дочернего процесса в окно. Лечение: WineDeck при запуске Steam подменяет `steamwebhelper.exe` обёрткой (`wrapper/steamwebhelper_wrapper.c`), которая запускает настоящий файл (`steamwebhelper_real.exe`) с `--disable-gpu --single-process`. Размер файла дополняется нулями. Обёртку собирает CI (mingw) и кладёт в `WineDeck.app/Contents/Resources`.
+Окно Steam рисует встроенный Chromium (`steamwebhelper.exe`), а mac-драйвер Wine 11 не умеет выводить Metal из дочернего процесса в окно. Лечение: WineDeck при запуске Steam подменяет `steamwebhelper.exe` обёрткой (`wrapper/steamwebhelper_wrapper.c`), которая запускает настоящий файл (`steamwebhelper_real.exe`) с `--disable-gpu --single-process`. Размер файла дополняется нулями. Обёртку собирает CI (mingw) и кладёт в `Orbit.app/Contents/Resources`.
 - При первом запуске Steam сам скачивает `steamwebhelper.exe`: закрой Steam и запусти ещё раз.
 - После обновления Steam подмена повторяется при следующем запуске.
 - Отключить: `webhelper=0` в `~/WineDeck/settings.txt`. Лог: `~/WineDeck/log.txt`.
