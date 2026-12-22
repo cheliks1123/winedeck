@@ -120,7 +120,7 @@ jobs:
       - name: Итог пробы в аннотации (читается через API и в интерфейсе запуска)
         if: always()
         run: |
-          T=$(grep -E "INFO|PASS|FAIL|CORE_" probe/probe_result.txt 2>/dev/null | sed 's/INFO  //; s/%/%25/g' | tr '\n' ';' | sed 's/;/ ; /g')
+          T=$(grep -E "INFO|PASS|FAIL|CORE_" probe/probe_result.txt 2>/dev/null | tr -d '\r' | sed 's/INFO  //; s/%/%25/g' | tr '\n' ';' | sed 's/;/ ; /g')
           echo "::notice title=Результат probe.exe под Wine::$T"
       - uses: actions/upload-artifact@v4
         if: always()
