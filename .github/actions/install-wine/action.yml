@@ -1,0 +1,54 @@
+name: Установка Wine (сборка Gcenx, с кешем архива)
+description: Ставит Wine в /Applications и кладёт путь в WINE. Архив кешируется по тегу релиза, повторные запуски не качают его заново.
+inputs:
+  token:
+    description: токен для gh
+    default: ${{ github.token }}
+runs:
+  using: composite
+  steps:
+    - name: Какой Wine нужен
+      id: pick
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+      run: |
+        REPO=Gcenx/macOS_Wine_builds
+        TAG=$(gh release list --repo $REPO --limit 1 --json tagName -q '.[0].tagName')
+        NAME=""
+        for kind in stable staging devel; do   # берём stable, если в релизе нет, то staging или devel
+          NAME=$(gh release view "$TAG" --repo $REPO --json assets -q '.assets[].name' | grep -E "^wine-$kind-.*-(osx64|macos-x64)\.tar\.xz$" | head -1 || true)
+          [ -n "$NAME" ] && break
+        done
+        [ -n "$NAME" ] || { echo "В релизе $TAG нет подходящего архива Wine"; exit 1; }
+        echo "Релиз: $TAG, архив: $NAME"
+        echo "tag=$TAG" >> "$GITHUB_OUTPUT"; echo "name=$NAME" >> "$GITHUB_OUTPUT"
+    - name: Кеш архива Wine
+      uses: actions/cache@v4
+      with:
+        path: wine-dl
+        key: wine-${{ steps.pick.outputs.tag }}-${{ steps.pick.outputs.name }}
+    - name: Установка Wine
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        NAME: ${{ steps.pick.outputs.name }}
+        TAG: ${{ steps.pick.outputs.tag }}
+      run: |
+        softwareupdate --install-rosetta --agree-to-license || true
+        REPO=Gcenx/macOS_Wine_builds
+        mkdir -p wine-dl
+        if [ -s "wine-dl/$NAME" ]; then echo "Архив взят из кеша"; else gh release download "$TAG" --repo $REPO --pattern "$NAME" --dir wine-dl; fi
+        DIGEST=$(gh api "repos/$REPO/releases/tags/$TAG" --jq ".assets[] | select(.name==\"$NAME\") | .digest" || true)
+        ACTUAL="sha256:$(shasum -a 256 "wine-dl/$NAME" | cut -d' ' -f1)"
+        echo "digest от GitHub: ${DIGEST:-нет}"; echo "посчитано:        $ACTUAL"
+        if [ -n "$DIGEST" ] && [ "$DIGEST" != "null" ] && [ "$DIGEST" != "$ACTUAL" ]; then echo "Контрольная сумма не совпала"; rm -f "wine-dl/$NAME"; exit 1; fi
+        mkdir -p wine-x && tar -xJf "wine-dl/$NAME" -C wine-x
+        APP=$(ls -d wine-x/Wine*.app | head -1)
+        sudo mv "$APP" /Applications/
+        APP=$(basename "$APP")
+        sudo xattr -dr com.apple.quarantine "/Applications/$APP"
+        WINE="/Applications/$APP/Contents/Resources/wine/bin/wine"
+        [ -x "$WINE" ] || WINE="/Applications/$APP/Contents/Resources/wine/bin/wine64"
+        echo "WINE=$WINE" >> "$GITHUB_ENV"
+        "$WINE" --version

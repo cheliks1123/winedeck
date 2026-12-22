@@ -11,6 +11,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.cache/ms-playwright
+          key: pw-${{ runner.os }}-v1
       - run: pip install playwright pillow && python -m playwright install --with-deps chromium
       - run: python tests/ui_test.py
       - run: python tests/icon_test.py
@@ -19,10 +25,24 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Кеш исходников webview
+        uses: actions/cache@v4
+        with:
+          path: .deps
+          key: deps-${{ hashFiles('CMakeLists.txt') }}
+      - name: Кеш сборки (ccache)
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/ccache
+          key: ccache-${{ hashFiles('main.cpp', 'CMakeLists.txt') }}
+          restore-keys: ccache-
       - name: Сборка (arm64 + x86_64)
         run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          which ccache >/dev/null 2>&1 || brew install ccache
+          export CCACHE_DIR="$HOME/Library/Caches/ccache"
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DFETCHCONTENT_BASE_DIR="$PWD/.deps" -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           cmake --build build -j4
+          ccache -s | head -5
       - name: Самотест (поиск игр на фейковой домашней папке)
         run: sh tests/selftest.sh build/Swing
       - name: Тест установки Wine (поддельный сервер, проверка sha256)
@@ -33,17 +53,29 @@ jobs:
         run: sh tests/steam_flags_test.sh build/Swing
       - name: Тест своих программ (добавление, запуск, удаление, дроп)
         run: sh tests/custom_test.sh build/Swing
-      - name: Сборка обёртки steamwebhelper (mingw)
+      - name: Кеш Windows-программ (обёртка и проба)
+        id: winexe
+        uses: actions/cache@v4
+        with:
+          path: |
+            steamwebhelper_wrapper.exe
+            probe.exe
+          key: winexe-${{ hashFiles('wrapper/**', 'tests/winprobe/**') }}
+      - name: Сборка Windows-программ (mingw)
+        if: steps.winexe.outputs.cache-hit != 'true'
         run: |
           brew install mingw-w64
           x86_64-w64-mingw32-gcc -O2 -s -mwindows -o steamwebhelper_wrapper.exe wrapper/steamwebhelper_wrapper.c
-          file steamwebhelper_wrapper.exe
+          x86_64-w64-mingw32-gcc -O2 -s -static -o probe.exe tests/winprobe/probe.c
+      - run: file steamwebhelper_wrapper.exe probe.exe
       - name: Тест подмены steamwebhelper
         run: sh tests/webhelper_test.sh build/Swing
       - name: Упаковка Swing.app
         run: sh package.sh
       - uses: actions/upload-artifact@v4
         with: { name: Swing-macOS, path: Swing.zip }
+      - uses: actions/upload-artifact@v4
+        with: { name: probe-exe, path: probe.exe }
 
   wine-smoke:          # установка настоящего Wine и создание префикса; может падать, это не блокирует остальное
     needs: build-macos
@@ -54,35 +86,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: Swing-macOS }
-      - name: Установка Wine (сборка Gcenx; Homebrew-касты wine отключены с 2026-09-01)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          softwareupdate --install-rosetta --agree-to-license || true
-          REPO=Gcenx/macOS_Wine_builds
-          TAG=$(gh release list --repo $REPO --limit 1 --json tagName -q '.[0].tagName')
-          echo "Релиз: $TAG"
-          gh release view "$TAG" --repo $REPO --json assets -q '.assets[].name'
-          NAME=""
-          for kind in stable staging devel; do   # берём stable, если в релизе нет, то staging или devel
-            NAME=$(gh release view "$TAG" --repo $REPO --json assets -q '.assets[].name' | grep -E "^wine-$kind-.*-(osx64|macos-x64)\.tar\.xz$" | head -1 || true)
-            [ -n "$NAME" ] && break
-          done
-          [ -n "$NAME" ] || { echo "В релизе $TAG нет подходящего архива Wine"; exit 1; }
-          echo "Скачиваю $NAME"
-          gh release download "$TAG" --repo $REPO --pattern "$NAME"
-          DIGEST=$(gh api "repos/$REPO/releases/tags/$TAG" --jq ".assets[] | select(.name==\"$NAME\") | .digest" || true)
-          ACTUAL="sha256:$(shasum -a 256 "$NAME" | cut -d' ' -f1)"
-          echo "digest от GitHub: ${DIGEST:-нет}"; echo "посчитано:        $ACTUAL"
-          if [ -n "$DIGEST" ] && [ "$DIGEST" != "null" ] && [ "$DIGEST" != "$ACTUAL" ]; then echo "Контрольная сумма не совпала"; exit 1; fi
-          tar -xJf "$NAME"
-          APP=$(ls -d Wine*.app | head -1)
-          sudo mv "$APP" /Applications/
-          sudo xattr -dr com.apple.quarantine "/Applications/$APP"
-          WINE="/Applications/$APP/Contents/Resources/wine/bin/wine"
-          [ -x "$WINE" ] || WINE="/Applications/$APP/Contents/Resources/wine/bin/wine64"
-          echo "WINE=$WINE" >> "$GITHUB_ENV"
-          "$WINE" --version
+      - name: Установка Wine (с кешем архива)
+        uses: ./.github/actions/install-wine
       - name: WineDeck видит Wine
         run: |
           ditto -x -k Swing.zip .
@@ -95,6 +100,28 @@ jobs:
           mkdir -p "$HOME/WineDeck"
           "$WINE" wineboot -u
           test -f "$WINEPREFIX/system.reg" && echo "PASS префикс создан"
+      - uses: actions/download-artifact@v4
+        with: { name: probe-exe, path: probe }
+      - name: Проба Windows-программы напрямую в Wine
+        run: |
+          export WINEPREFIX="$HOME/WineDeck/prefix" WINEDEBUG=-all
+          cd probe && "$WINE" probe.exe | tee ../probe_direct.txt
+          grep -q CORE_OK probe_result.txt && echo "PASS probe.exe отработал под Wine"
+      - name: Проба через Swing (добавить свою программу и запустить как игру)
+        run: |
+          rm -f probe/probe_result.txt
+          BIN="$PWD/Swing.app/Contents/MacOS/Swing"
+          HEX=$(printf %s "$PWD/probe/probe.exe" | od -An -tx1 | tr -d ' \n')
+          R=$("$BIN" --call "custom_add|${HEX}_|"); echo "custom_add: $R"
+          echo "$R" | grep -q '"id":"c1"' || { echo "FAIL custom_add"; exit 1; }
+          "$BIN" --call 'play|c1|'
+          for i in $(seq 60); do grep -q 'CORE_' probe/probe_result.txt 2>/dev/null && break; sleep 2; done
+          cat probe/probe_result.txt || true
+          tail -20 "$HOME/WineDeck/log.txt" || true
+          grep -q CORE_OK probe/probe_result.txt && echo "PASS запуск через Swing: свой exe отработал в своей папке"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: probe-result, path: "probe/probe_result.txt" }
 
   app-screenshots:     # настоящее окно WineDeck на macOS: скриншоты экранов (если экран не отдаётся, снимки будут чёрными)
     needs: build-macos
@@ -132,35 +159,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: Swing-macOS }
-      - name: Установка Wine (сборка Gcenx; Homebrew-касты wine отключены с 2026-09-01)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          softwareupdate --install-rosetta --agree-to-license || true
-          REPO=Gcenx/macOS_Wine_builds
-          TAG=$(gh release list --repo $REPO --limit 1 --json tagName -q '.[0].tagName')
-          echo "Релиз: $TAG"
-          gh release view "$TAG" --repo $REPO --json assets -q '.assets[].name'
-          NAME=""
-          for kind in stable staging devel; do   # берём stable, если в релизе нет, то staging или devel
-            NAME=$(gh release view "$TAG" --repo $REPO --json assets -q '.assets[].name' | grep -E "^wine-$kind-.*-(osx64|macos-x64)\.tar\.xz$" | head -1 || true)
-            [ -n "$NAME" ] && break
-          done
-          [ -n "$NAME" ] || { echo "В релизе $TAG нет подходящего архива Wine"; exit 1; }
-          echo "Скачиваю $NAME"
-          gh release download "$TAG" --repo $REPO --pattern "$NAME"
-          DIGEST=$(gh api "repos/$REPO/releases/tags/$TAG" --jq ".assets[] | select(.name==\"$NAME\") | .digest" || true)
-          ACTUAL="sha256:$(shasum -a 256 "$NAME" | cut -d' ' -f1)"
-          echo "digest от GitHub: ${DIGEST:-нет}"; echo "посчитано:        $ACTUAL"
-          if [ -n "$DIGEST" ] && [ "$DIGEST" != "null" ] && [ "$DIGEST" != "$ACTUAL" ]; then echo "Контрольная сумма не совпала"; exit 1; fi
-          tar -xJf "$NAME"
-          APP=$(ls -d Wine*.app | head -1)
-          sudo mv "$APP" /Applications/
-          sudo xattr -dr com.apple.quarantine "/Applications/$APP"
-          WINE="/Applications/$APP/Contents/Resources/wine/bin/wine"
-          [ -x "$WINE" ] || WINE="/Applications/$APP/Contents/Resources/wine/bin/wine64"
-          echo "WINE=$WINE" >> "$GITHUB_ENV"
-          "$WINE" --version
+      - name: Установка Wine (с кешем архива)
+        uses: ./.github/actions/install-wine
       - name: Установка Steam
         env:
           WINEDLLOVERRIDES: "mscoree,mshtml="
