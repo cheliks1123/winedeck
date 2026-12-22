@@ -21,7 +21,29 @@ jobs:
       - run: python tests/ui_test.py
       - run: python tests/icon_test.py
 
+  win-exes:            # Windows-программы (обёртка steamwebhelper и проба) собираем на Linux: mingw из apt ставится за секунды
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Кеш готовых exe
+        id: winexe
+        uses: actions/cache@v4
+        with:
+          path: winexe
+          key: winexe-${{ hashFiles('wrapper/**', 'tests/winprobe/**') }}
+      - name: Сборка (mingw)
+        if: steps.winexe.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-x86-64
+          mkdir -p winexe
+          x86_64-w64-mingw32-gcc -O2 -s -mwindows -o winexe/steamwebhelper_wrapper.exe wrapper/steamwebhelper_wrapper.c
+          x86_64-w64-mingw32-gcc -O2 -s -static -o winexe/probe.exe tests/winprobe/probe.c
+      - run: file winexe/*.exe
+      - uses: actions/upload-artifact@v4
+        with: { name: win-exes, path: winexe/ }
+
   build-macos:         # сборка на настоящем macOS (WKWebView), самотест, упаковка .app
+    needs: win-exes
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
@@ -44,29 +66,14 @@ jobs:
         run: sh tests/steam_flags_test.sh build/Swing
       - name: Тест своих программ (добавление, запуск, удаление, дроп)
         run: sh tests/custom_test.sh build/Swing
-      - name: Кеш Windows-программ (обёртка и проба)
-        id: winexe
-        uses: actions/cache@v4
-        with:
-          path: |
-            steamwebhelper_wrapper.exe
-            probe.exe
-          key: winexe-${{ hashFiles('wrapper/**', 'tests/winprobe/**') }}
-      - name: Сборка Windows-программ (mingw)
-        if: steps.winexe.outputs.cache-hit != 'true'
-        run: |
-          brew install mingw-w64
-          x86_64-w64-mingw32-gcc -O2 -s -mwindows -o steamwebhelper_wrapper.exe wrapper/steamwebhelper_wrapper.c
-          x86_64-w64-mingw32-gcc -O2 -s -static -o probe.exe tests/winprobe/probe.c
-      - run: file steamwebhelper_wrapper.exe probe.exe
+      - uses: actions/download-artifact@v4
+        with: { name: win-exes, path: . }
       - name: Тест подмены steamwebhelper
         run: sh tests/webhelper_test.sh build/Swing
       - name: Упаковка Swing.app
         run: sh package.sh
       - uses: actions/upload-artifact@v4
         with: { name: Swing-macOS, path: Swing.zip }
-      - uses: actions/upload-artifact@v4
-        with: { name: probe-exe, path: probe.exe }
 
   wine-smoke:          # установка настоящего Wine и создание префикса; может падать, это не блокирует остальное
     needs: build-macos
@@ -92,7 +99,7 @@ jobs:
           "$WINE" wineboot -u
           test -f "$WINEPREFIX/system.reg" && echo "PASS префикс создан"
       - uses: actions/download-artifact@v4
-        with: { name: probe-exe, path: probe }
+        with: { name: win-exes, path: probe }
       - name: Проба Windows-программы напрямую в Wine
         run: |
           export WINEPREFIX="$HOME/WineDeck/prefix" WINEDEBUG=-all
