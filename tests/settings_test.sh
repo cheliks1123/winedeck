@@ -1,7 +1,7 @@
 #!/bin/sh
 # Проверка сохранения настроек (тема, цвет под игру, печать, фильтр библиотеки)
 set -u
-BIN="${1:-build/Nyx}"; H="$(mktemp -d)"; export HOME="$H"
+BIN="${1:-build/Swing}"; H="$(mktemp -d)"; export HOME="$H"
 call() { "$BIN" --call "$1"; }
 fail=0; has() { echo "$1" | grep -q "$2" && echo "PASS $3" || { echo "FAIL $3  ($1)"; fail=1; }; }
 G="$(call 'settings_get||')"

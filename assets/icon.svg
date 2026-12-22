@@ -1,15 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
 <defs>
-<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#17141f"/><stop offset="1" stop-color="#050408"/></linearGradient>
-<linearGradient id="g" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#7a4dff"/><stop offset=".55" stop-color="#d14dff"/><stop offset="1" stop-color="#ff7a5c"/></linearGradient>
-<radialGradient id="aura" cx="50%" cy="55%" r="50%"><stop offset="0" stop-color="#a24dff" stop-opacity=".5"/><stop offset="1" stop-color="#a24dff" stop-opacity="0"/></radialGradient>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0f1f2e"/><stop offset="1" stop-color="#04070d"/></linearGradient>
+<linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3df5c0"/><stop offset=".5" stop-color="#2bb8ff"/><stop offset="1" stop-color="#6a5cff"/></linearGradient>
+<radialGradient id="aura" cx="50%" cy="50%" r="52%"><stop offset="0" stop-color="#18d6d6" stop-opacity=".4"/><stop offset="1" stop-color="#18d6d6" stop-opacity="0"/></radialGradient>
 <linearGradient id="gl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".16"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient>
 <filter id="blur" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="34"/></filter>
 </defs>
 <rect x="100" y="100" width="824" height="824" rx="190" fill="url(#bg)"/>
 <rect x="100" y="100" width="824" height="824" rx="190" fill="url(#aura)"/>
-<path d="M356 700V324L668 700V324" fill="none" stroke="url(#g)" stroke-width="96" stroke-linecap="round" stroke-linejoin="round" filter="url(#blur)" opacity=".75"/>
-<path d="M356 700V324L668 700V324" fill="none" stroke="url(#g)" stroke-width="96" stroke-linecap="round" stroke-linejoin="round"/>
+<path id="s" d="M672 352C660 292 596 262 512 262C410 262 348 308 348 376C348 446 408 476 512 504C616 532 676 562 676 642C676 714 612 762 512 762C420 762 354 726 346 664" fill="none" stroke="url(#g)" stroke-width="100" stroke-linecap="round" stroke-linejoin="round" filter="url(#blur)" opacity=".7"/>
+<path d="M672 352C660 292 596 262 512 262C410 262 348 308 348 376C348 446 408 476 512 504C616 532 676 562 676 642C676 714 612 762 512 762C420 762 354 726 346 664" fill="none" stroke="url(#g)" stroke-width="100" stroke-linecap="round" stroke-linejoin="round"/>
 <rect x="100" y="100" width="824" height="824" rx="190" fill="url(#gl)"/>
 <rect x="102" y="102" width="820" height="820" rx="188" fill="none" stroke="#fff" stroke-opacity=".14" stroke-width="4"/>
 </svg>

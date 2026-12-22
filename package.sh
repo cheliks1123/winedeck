@@ -1,10 +1,10 @@
 #!/bin/sh
-# Собирает Nyx.app (нужно после cmake-сборки в ./build) и zip с ним. Только macOS.
+# Собирает Swing.app (нужно после cmake-сборки в ./build) и zip с ним. Только macOS.
 set -eu
-APP=Nyx.app
-rm -rf "$APP" Nyx.zip
+APP=Swing.app
+rm -rf "$APP" Swing.zip
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp build/Nyx "$APP/Contents/MacOS/Nyx"
+cp build/Swing "$APP/Contents/MacOS/Swing"
 cp ui.html "$APP/Contents/Resources/ui.html"
 # обёртка steamwebhelper (чинит чёрное окно Steam): собираем, если есть mingw, иначе берём готовую рядом
 if [ ! -f steamwebhelper_wrapper.exe ] && command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
@@ -21,10 +21,10 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleName</key><string>Nyx</string>
-<key>CFBundleDisplayName</key><string>Nyx</string>
-<key>CFBundleIdentifier</key><string>dev.nyx.app</string>
-<key>CFBundleExecutable</key><string>Nyx</string>
+<key>CFBundleName</key><string>Swing</string>
+<key>CFBundleDisplayName</key><string>Swing</string>
+<key>CFBundleIdentifier</key><string>dev.swing.app</string>
+<key>CFBundleExecutable</key><string>Swing</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string>
@@ -36,5 +36,5 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 PLIST
 [ -s "$APP/Contents/Resources/AppIcon.icns" ] || { echo "нет иконки в .app"; exit 1; }
 codesign --force --deep -s - "$APP"   # ad-hoc подпись, чтобы M-чипы вообще запускали бинарник
-ditto -c -k --keepParent "$APP" Nyx.zip
-echo "Готово: Nyx.zip"
+ditto -c -k --keepParent "$APP" Swing.zip
+echo "Готово: Swing.zip"

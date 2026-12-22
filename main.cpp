@@ -120,7 +120,7 @@ static std::vector<std::string> allPrefixes() {  // основной, ~/.wine, W
 
 static std::map<std::string, std::string> readSettings();
 static std::string A0;  // argv[0], чтобы найти файлы рядом с бинарником
-static void logNote(const std::string& m) { std::ofstream(LOG, std::ios::app) << "\n=== Nyx ===\n" << m << "\n"; }
+static void logNote(const std::string& m) { std::ofstream(LOG, std::ios::app) << "\n=== Swing ===\n" << m << "\n"; }
 static const char* WRAP_MARK = "WINEDECK_WEBHELPER_WRAPPER";
 static std::string wrapperExe() {  // готовая обёртка steamwebhelper (собирается в CI и кладётся в .app)
   if (const char* e = getenv("WINEDECK_WRAPPER")) return e;
@@ -783,7 +783,7 @@ int main(int argc, char** argv) {
   webview::webview w(false, nullptr);
   if (const char* sv = getenv("WINEDECK_START_VIEW"))  // для CI-скриншотов: открыть нужный экран
     if (std::regex_match(sv, std::regex("[a-z]+"))) w.init(std::string("window.__startView='") + sv + "';");
-  w.set_title("Nyx");
+  w.set_title("Swing");
   w.set_size(1280, 800, WEBVIEW_HINT_NONE);
   w.bind("api", [](const std::string& req) { return handle(req); });
   w.set_html(ui);
