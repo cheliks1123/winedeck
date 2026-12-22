@@ -30,19 +30,10 @@ jobs:
         with:
           path: .deps
           key: deps-${{ hashFiles('CMakeLists.txt') }}
-      - name: Кеш сборки (ccache)
-        uses: actions/cache@v4
-        with:
-          path: ~/Library/Caches/ccache
-          key: ccache-${{ hashFiles('main.cpp', 'CMakeLists.txt') }}
-          restore-keys: ccache-
       - name: Сборка (arm64 + x86_64)
         run: |
-          which ccache >/dev/null 2>&1 || brew install ccache
-          export CCACHE_DIR="$HOME/Library/Caches/ccache"
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DFETCHCONTENT_BASE_DIR="$PWD/.deps" -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DFETCHCONTENT_BASE_DIR="$PWD/.deps"
           cmake --build build -j4
-          ccache -s | head -5
       - name: Самотест (поиск игр на фейковой домашней папке)
         run: sh tests/selftest.sh build/Swing
       - name: Тест установки Wine (поддельный сервер, проверка sha256)
